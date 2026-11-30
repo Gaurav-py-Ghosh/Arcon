@@ -33,6 +33,9 @@ app.add_middleware(
 from .conformance_router import router as conformance_router
 app.include_router(conformance_router, prefix="/api/conformance", tags=["conformance"])
 
+from .ci_approval_router import router as ci_approval_router
+app.include_router(ci_approval_router, prefix="/api/ci/approvals", tags=["ci-approvals"])
+
 WORKSPACE_ROOT = Path(os.getenv("WORKSPACE_ROOT", "/workspace" if os.path.exists("/workspace") else str(Path(__file__).resolve().parent.parent.parent.parent)))
 
 IGNORED_DIRS = {

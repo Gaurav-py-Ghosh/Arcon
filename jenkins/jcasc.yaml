@@ -1,0 +1,31 @@
+jenkins:
+  systemMessage: "Archon Local CI/CD — Conformance Audit & Interactive Self-Heal Gate"
+  numExecutors: 2
+  securityRealm:
+    local:
+      allowsSignup: false
+      users:
+        - id: "admin"
+          password: "${JENKINS_ADMIN_PASSWORD:-archon-local}"
+  authorizationStrategy:
+    unsecured: {}
+
+jobs:
+  - script: |
+      pipelineJob('archon-audit-heal') {
+        displayName('Archon Audit & Self-Heal CI/CD')
+        description('Runs Archon conformance audit, interactive self-heal approval gate, diff review gate, and optional Azure CD.')
+        definition {
+          cpsScm {
+            scm {
+              git {
+                remote {
+                  url('file:///workspace')
+                }
+                branch('*/main')
+              }
+            }
+            scriptPath('Jenkinsfile')
+          }
+        }
+      }

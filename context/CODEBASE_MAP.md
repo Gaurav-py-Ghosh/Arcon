@@ -22,7 +22,7 @@ Shared contract: `shared/schema.py` (`Layer`, `DependencyRule`, `ArchitectureRul
 | Need | Go to |
 |---|---|
 | Ruleset schema (layers, allowed deps) | `shared/schema.py` |
-| `archon` CLI (`check`, `self-check`, `generate`) | `shared/cli/main.py` (entry `cli()`, registered in `pyproject.toml` `[project.scripts]`) |
+| `archon` CLI (`check`, `self-check`, `generate`, `heal`, `apply-heal`, `ci-gate`) | `shared/cli/main.py` (entry `cli()`, helpers in `shared/cli/heal_ci.py`, `shared/cli/approval_gate.py`) |
 | CLI usage cheat sheet | `cli_commands.txt` |
 | Preset blueprints (clean, mvc, layered, archon) | `shared/fixtures/*.json`; loaded by `conformance/studio/blueprints.py` |
 | Extract imports from Python files (AST) | `conformance/extraction.py` |
@@ -33,7 +33,7 @@ Shared contract: `shared/schema.py` (`Layer`, `DependencyRule`, `ArchitectureRul
 | Interactive HTML conformance report | `conformance/visualize.py` (`generate_interactive_html`) |
 | Conformance REST API (FastAPI router) | `conformance/studio/api.py` (`/blueprints`, `/audit`, `/workspace-info`) |
 | Streamlit conformance dashboard | `app.py` (`streamlit run app.py`) |
-| Root ignore & CI | `.dockerignore`, `.gitignore`, `.github/workflows/conformance.yml`, `.github/workflows/deploy_azure.yml` |
+| Root ignore & CI | `.dockerignore`, `.gitignore`, `.github/workflows/conformance.yml`, `.github/workflows/deploy_azure.yml`, `Jenkinsfile`, `jenkins/` |
 | Demo codebase for conformance tests | `test_codebases/ecommerce_platform/` (clean-arch layers: presentation / application / domain / infrastructure) |
 | ArcGen microservice (:8004) | `copilot_ide/services/arcgen_service/app/main.py` (FastAPI) + `app/router.py` (`/api/arcgen/*`) |
 | ArcGen LLM clients (OmniKey, Groq, Ollama, fallback chain) | `copilot_ide/services/arcgen_service/app/llm.py` (`get_llm_client`, `ResilientLLMClient`) |
@@ -60,6 +60,7 @@ Shared contract: `shared/schema.py` (`Layer`, `DependencyRule`, `ArchitectureRul
 | Suggest context files for agent | `.../orchestrator_service/app/context_suggester.py` |
 | Code flow tracing ("how does X flow") | `.../orchestrator_service/app/flow_tracer.py` |
 | Conformance HTTP API in IDE | `.../orchestrator_service/app/conformance_router.py` (mounted at `/api/conformance`, wraps `conformance/studio/api.py`) |
+| CI/CD mobile approval & WhatsApp webhook | `.../orchestrator_service/app/ci_approval_router.py` (mounted at `/api/ci/approvals`) |
 | Hybrid search (BM25 + Chroma dense + cross-encoder rerank) | `copilot_ide/services/rag_service/app/search_engine.py` |
 | Chunk OpenAPI / Postman / Markdown | `copilot_ide/services/ingestion_service/app/chunker.py` |
 | SCIP-style code symbol extraction | `copilot_ide/services/ingestion_service/app/scip_extractor.py` (`SCIPExtractor`) |

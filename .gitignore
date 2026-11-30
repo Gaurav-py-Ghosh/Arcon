@@ -29,6 +29,9 @@ dependency_graph.html
 audit_report.*
 test_report.*
 compliance_report.*
+archon_ci_out/
+archon_heal_out/
+.jenkins-venv/
 
 # Build, Packaging & Egg Info
 *.egg-info/

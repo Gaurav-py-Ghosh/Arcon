@@ -553,5 +553,182 @@ def runner_command(port: int, ui_url: str, api_url: str, allow_origin: tuple, sh
         sys.exit(1)
 
 
+@cli.command("heal")
+@click.argument("target", required=False, default=".")
+@click.option("--rules", "-b", default="clean", show_default=True, help="Blueprint preset ('clean', 'archon', 'mvc', 'layered') or ruleset JSON path.")
+@click.option("--mode", "-m", type=click.Choice(["all", "single"], case_sensitive=False), default="all", show_default=True, help="Heal all eligible violations or a single violation.")
+@click.option("--violation", "-v", "violation_id", default=None, help="Target violation ID ('source_module->target_module') when --mode single.")
+@click.option("--provider", "-p", default=None, help="LLM provider (groq | gemini | openai | nvidia | freellmapi | auto).")
+@click.option("--model", default=None, help="Optional model override for the healing agent.")
+@click.option("--max-attempts", type=int, default=3, show_default=True, help="Maximum LangGraph repair attempts (1-5).")
+@click.option("--out-dir", "-o", default="archon_heal_out", show_default=True, help="Directory to write heal_report.json, heal_diff.patch, and heal_summary.md.")
+def heal_command(
+    target: str,
+    rules: str,
+    mode: str,
+    violation_id: Optional[str],
+    provider: Optional[str],
+    model: Optional[str],
+    max_attempts: int,
+    out_dir: str,
+):
+    """Run sandboxed self-healing without modifying the workspace and export verified diffs."""
+    from shared.cli.heal_ci import run_headless_heal
+
+    try:
+        report, artifacts = run_headless_heal(
+            target_path=target,
+            rules=rules,
+            mode=mode.lower(),
+            violation_id=violation_id,
+            provider=provider,
+            model=model,
+            max_attempts=max_attempts,
+            out_dir=out_dir,
+            echo=click.echo,
+        )
+    except Exception as exc:
+        click.secho(f"❌ Self-heal error: {exc}", fg="red", err=True)
+        sys.exit(1)
+
+    click.secho(f"📄 Heal report:  {artifacts['report']}", fg="cyan")
+    click.secho(f"📄 Heal diff:    {artifacts['diff']}", fg="cyan")
+    click.secho(f"📄 Heal summary: {artifacts['summary']}", fg="cyan")
+
+    if report.previews and report.status in ("healed", "partial"):
+        click.secho(f"✓ Self-heal produced {len(report.previews)} verified file change(s) ({report.status}).", fg="green")
+        sys.exit(0)
+
+    click.secho(f"⚠️  Self-heal did not produce verified patches ({report.status}): {report.summary}", fg="yellow", err=True)
+    sys.exit(2)
+
+
+@cli.command("apply-heal")
+@click.argument("report_json", type=click.Path(exists=True, dir_okay=False, readable=True))
+@click.option("--target", "-t", default=None, help="Override target codebase directory (defaults to report.codebase).")
+@click.option("--file", "-f", "only_files", multiple=True, help="Apply patches only for specified relative file path(s).")
+@click.option("--verify/--no-verify", default=True, show_default=True, help="Re-run conformance audit after applying patches.")
+def apply_heal_command(report_json: str, target: Optional[str], only_files: tuple, verify: bool):
+    """Validate guardrails and apply approved patches from a heal_report.json file."""
+    from shared.cli.heal_ci import apply_approved_heal
+
+    try:
+        result = apply_approved_heal(
+            report_path=report_json,
+            target_override=target,
+            only_files=list(only_files) if only_files else None,
+            verify=verify,
+            echo=click.echo,
+        )
+    except Exception as exc:
+        click.secho(f"❌ Apply-heal failed: {exc}", fg="red", err=True)
+        sys.exit(1)
+
+    click.secho(f"✓ Applied {len(result['applied_files'])} file(s) cleanly.", fg="green")
+    sys.exit(0)
+
+
+@cli.command("ci-gate")
+@click.option("--stage", type=click.Choice(["heal-control", "accept-changes", "notify"], case_sensitive=False), required=True, help="Approval gate stage or one-way notification.")
+@click.option("--api-url", default=lambda: os.environ.get("APPROVAL_API_URL", "https://archon-api.gentlemushroom-d7227a19.uaenorth.azurecontainerapps.io"), show_default=True, help="Archon API base URL hosting /api/ci/approvals.")
+@click.option("--audit-json", type=click.Path(exists=True, dir_okay=False, readable=True), default=None, help="Audit JSON path for heal-control stage.")
+@click.option("--heal-report", type=click.Path(exists=True, dir_okay=False, readable=True), default=None, help="Heal report JSON path for accept-changes stage.")
+@click.option("--diff-file", type=click.Path(exists=True, dir_okay=False, readable=True), default=None, help="Unified diff patch file for accept-changes stage.")
+@click.option("--build-id", default="", help="CI build identifier.")
+@click.option("--build-url", default="", help="CI build URL.")
+@click.option("--target", default=".", help="Audited target path.")
+@click.option("--title", default="Archon CI/CD Update", help="Notification title for --stage notify.")
+@click.option("--message", default="", help="Notification message for --stage notify.")
+@click.option("--timeout", type=int, default=1800, show_default=True, help="Seconds to wait for remote approval.")
+@click.option("--poll-interval", type=float, default=3.0, show_default=True, help="Seconds between status polls.")
+@click.option("--decision-out", default="gate_decision.json", show_default=True, help="Path to write gate decision JSON.")
+def ci_gate_command(
+    stage: str,
+    api_url: str,
+    audit_json: Optional[str],
+    heal_report: Optional[str],
+    diff_file: Optional[str],
+    build_id: str,
+    build_url: str,
+    target: str,
+    title: str,
+    message: str,
+    timeout: int,
+    poll_interval: float,
+    decision_out: str,
+):
+    """Run an interactive mobile/WhatsApp/ntfy/Discord CI approval gate."""
+    from pathlib import Path
+    from shared.cli.approval_gate import run_remote_approval_gate, send_status_notification
+
+    norm_stage = stage.lower()
+    ntfy_topic = os.environ.get("NTFY_TOPIC", "").strip() or None
+    ntfy_server = os.environ.get("NTFY_SERVER", "https://ntfy.sh").strip() or "https://ntfy.sh"
+    discord_url = os.environ.get("DISCORD_WEBHOOK_URL", "").strip() or None
+    discord_bot_token = os.environ.get("DISCORD_BOT_TOKEN", "").strip() or None
+    discord_channel_id = os.environ.get("DISCORD_CHANNEL_ID", "").strip() or None
+    wa_token = os.environ.get("WHATSAPP_ACCESS_TOKEN", "").strip() or None
+    wa_phone_id = os.environ.get("WHATSAPP_PHONE_NUMBER_ID", "").strip() or None
+    wa_to = os.environ.get("WHATSAPP_TO", "").strip() or None
+    ci_secret = os.environ.get("ARCHON_CI_SECRET", "").strip() or None
+
+    if norm_stage == "notify":
+        sent = send_status_notification(
+            title=title,
+            message=message or "Archon CI/CD notification.",
+            ntfy_topic=ntfy_topic,
+            ntfy_server=ntfy_server,
+            discord_webhook_url=discord_url,
+            discord_bot_token=discord_bot_token,
+            discord_channel_id=discord_channel_id,
+            whatsapp_token=wa_token,
+            whatsapp_phone_id=wa_phone_id,
+            whatsapp_to=wa_to,
+        )
+        click.echo(f"Notification dispatch status: {json.dumps(sent)}")
+        sys.exit(0)
+
+    audit_data = json.loads(Path(audit_json).read_text(encoding="utf-8")) if audit_json else None
+    heal_data = json.loads(Path(heal_report).read_text(encoding="utf-8")) if heal_report else None
+    diff_text = Path(diff_file).read_text(encoding="utf-8") if diff_file else ""
+
+    try:
+        decision = run_remote_approval_gate(
+            api_url=api_url,
+            stage=norm_stage,
+            audit_data=audit_data,
+            heal_report_data=heal_data,
+            diff_text=diff_text,
+            build_id=build_id,
+            build_url=build_url,
+            target=target,
+            timeout_s=timeout,
+            poll_interval_s=poll_interval,
+            ci_secret=ci_secret,
+            ntfy_topic=ntfy_topic,
+            ntfy_server=ntfy_server,
+            discord_webhook_url=discord_url,
+            discord_bot_token=discord_bot_token,
+            discord_channel_id=discord_channel_id,
+            whatsapp_token=wa_token,
+            whatsapp_phone_id=wa_phone_id,
+            whatsapp_to=wa_to,
+            echo=click.echo,
+        )
+    except Exception as exc:
+        click.secho(f"❌ CI gate error: {exc}", fg="red", err=True)
+        sys.exit(1)
+
+    out_p = Path(decision_out)
+    out_p.parent.mkdir(parents=True, exist_ok=True)
+    out_p.write_text(json.dumps(decision, indent=2), encoding="utf-8")
+    click.secho(f"📄 Gate decision saved to: {out_p} (action={decision.get('action')})", fg="cyan")
+
+    if decision.get("action") == "timeout":
+        click.secho("⏰ Approval gate timed out.", fg="red", err=True)
+        sys.exit(1)
+    sys.exit(0)
+
+
 if __name__ == "__main__":
     cli()

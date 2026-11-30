@@ -1,0 +1,23 @@
+services:
+  jenkins:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: archon-jenkins
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8088:8080"
+    volumes:
+      - jenkins_home:/var/jenkins_home
+      - ..:/workspace
+    env_file:
+      - path: ../copilot_ide/.env
+        required: false
+      - path: ../.env
+        required: false
+    environment:
+      - APPROVAL_API_URL=${APPROVAL_API_URL:-https://archon-api.gentlemushroom-d7227a19.uaenorth.azurecontainerapps.io}
+      - NTFY_SERVER=${NTFY_SERVER:-https://ntfy.sh}
+
+volumes:
+  jenkins_home:

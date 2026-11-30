@@ -90,4 +90,20 @@ archon check ./my_codebase --no-fail
 # You can always use 'python -m shared.cli.main' interchangeably with 'archon':
 python -m shared.cli.main self-check
 python -m shared.cli.main check "C:\path\to\YourProject"
+
+
+8. SANDBOX SELF-HEALING & INTERACTIVE CI/CD GATES (JENKINS / MOBILE)
+--------------------------------------------------------------------------------
+# Run sandboxed self-healing (exports heal_report.json, heal_diff.patch, heal_summary.md):
+archon heal test_codebases/ecommerce_platform -b clean -p groq -o archon_heal_out
+
+# Heal only a single violation:
+archon heal test_codebases/ecommerce_platform -b clean -m single -v domain.payment_rule->presentation.controllers
+
+# Validate guardrails and apply approved patches, then re-verify conformance:
+archon apply-heal archon_heal_out/heal_report.json --verify
+
+# Trigger remote interactive approval gate (Mobile Diff UI / WhatsApp / ntfy / Discord):
+archon ci-gate --stage heal-control --audit-json archon_ci_out/audit_report.json --decision-out gate1.json
+archon ci-gate --stage accept-changes --heal-report archon_heal_out/heal_report.json --diff-file archon_heal_out/heal_diff.patch --decision-out gate2.json
 ================================================================================
