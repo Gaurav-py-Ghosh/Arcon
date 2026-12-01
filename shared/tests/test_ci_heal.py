@@ -627,6 +627,37 @@ class TestCiApprovalRouter(unittest.TestCase):
         self.assertTrue(any("omnikey.example" in u for u in called_urls))
         self.assertTrue(any("api.groq.com" in u for u in called_urls))
 
+    def test_shallow_container_path_no_indexerror_in_change_and_keys(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            app_dir = tmp_root / "app"
+            app_dir.mkdir(parents=True)
+            target_file = app_dir / "sample.py"
+            target_file.write_text("def hello():\n    return 1\n", encoding="utf-8")
+
+            with patch.object(self.router, "__file__", "/app/app/ci_approval_router.py"):
+                resolved = self.router._resolve_codebase_root(None)
+                self.assertTrue(resolved.is_dir())
+                keys = self.router._collect_groq_api_keys()
+                self.assertIsInstance(keys, list)
+                gen = self.router.generate_prompted_code_change(
+                    "Return 2 from hello",
+                    project="archon",
+                    file_path="app/sample.py",
+                    root=tmp_root,
+                    llm_fn=lambda _s, _u: {
+                        "patches": [
+                            {
+                                "path": "app/sample.py",
+                                "operation": "modify",
+                                "edits": [{"search": "    return 1", "replace": "    return 2"}],
+                            }
+                        ]
+                    },
+                )
+                self.assertTrue(gen["ok"])
+                self.assertIn("+    return 2", gen["diff_text"])
+
 
 class TestRemoteApprovalGateClient(unittest.TestCase):
     def test_remote_gate_dispatches_whatsapp_ntfy_discord_and_polls(self):

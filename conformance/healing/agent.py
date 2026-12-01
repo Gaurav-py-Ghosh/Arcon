@@ -78,7 +78,8 @@ def _load_arcgen_keys() -> Dict[str, str]:
     """Load saved keys from ArcGen's persistent llm_settings.json if available."""
     candidates = [
         Path("/workspace/services/arcgen_service/output/llm_settings.json"),
-        Path(__file__).resolve().parents[2] / "copilot_ide" / "services" / "arcgen_service" / "output" / "llm_settings.json",
+        Path("/archon_workspace/copilot_ide/services/arcgen_service/output/llm_settings.json"),
+        Path(__file__).resolve().parent.parent.parent / "copilot_ide" / "services" / "arcgen_service" / "output" / "llm_settings.json",
     ]
     for p in candidates:
         if p.is_file():

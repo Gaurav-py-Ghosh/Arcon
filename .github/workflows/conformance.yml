@@ -7,31 +7,36 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   conformance-audit:
     name: Continuous Architectural Governance
     runs-on: ubuntu-latest
+    env:
+      ARCHON_SKIP_JENKINS_TRIGGER: "1"
+      PYTHONUTF8: "1"
 
     steps:
       - name: Checkout Source Code
         uses: actions/checkout@v4
 
-      - name: Set up Python 3.11
+      - name: Set up Python 3.12
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.12"
           cache: "pip"
 
       - name: Install Dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
           pip install -e .
 
       - name: Run Archon Self-Audit (Dogfooding)
         run: |
           archon self-check -o audit_report.md
-          archon self-check -o compliance_report.pdf
+          archon self-check --no-fail -o compliance_report.pdf
 
       - name: Publish Report to GitHub Step Summary
         if: always()

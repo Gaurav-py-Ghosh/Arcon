@@ -17,7 +17,12 @@ load_dotenv()
 def _load_archon_env_files() -> None:
     """Load root .env and copilot_ide/.env without overwriting pre-set environment variables."""
     repo_root = Path(__file__).resolve().parent.parent
-    for env_path in (repo_root / ".env", repo_root / "copilot_ide" / ".env"):
+    for env_path in (
+        repo_root / ".env",
+        repo_root / "copilot_ide" / ".env",
+        Path("/archon_workspace/.env"),
+        Path("/workspace/.env"),
+    ):
         if env_path.is_file():
             load_dotenv(env_path, override=False)
 

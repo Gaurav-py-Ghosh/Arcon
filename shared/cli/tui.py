@@ -16,12 +16,15 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from dotenv import load_dotenv
-from rich import box
-from rich.console import Console
-from rich.panel import Panel
-from rich.syntax import Syntax
-from rich.table import Table
-from rich.text import Text
+try:
+    from rich import box
+    from rich.console import Console
+    from rich.panel import Panel
+    from rich.syntax import Syntax
+    from rich.table import Table
+    from rich.text import Text
+except ImportError:  # Allow container workers without rich to import trigger helpers
+    box = Console = Panel = Syntax = Table = Text = Any
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 SELF_CHECK_EXCLUDES = ("test_codebases", "tests", "copilot_ide", "experiments", "kube-pred", "jenkins")

@@ -683,10 +683,18 @@ _STOPWORDS = {
 def _resolve_codebase_root(root: Optional[Path] = None) -> Path:
     if root is not None:
         return Path(root).resolve()
-    app_root = Path("/app")
-    if (app_root / "conformance").is_dir() and (app_root / "shared").is_dir():
-        return app_root
-    return Path(__file__).resolve().parents[4]
+    env_repo = (os.getenv("ARCHON_HOST_REPO") or "").strip()
+    candidates: List[Path] = []
+    if env_repo:
+        candidates.append(Path(env_repo))
+    candidates.extend([Path("/archon_workspace"), Path("/app"), Path("/workspace")])
+    for cand in candidates:
+        if (cand / "conformance" / "extraction.py").is_file() and (cand / "shared" / "schema.py").is_file():
+            return cand.resolve()
+    for parent in Path(__file__).resolve().parents:
+        if (parent / "conformance" / "extraction.py").is_file() and (parent / "shared" / "schema.py").is_file():
+            return parent
+    return Path.cwd().resolve()
 
 
 def _search_codebase_context(
@@ -784,22 +792,32 @@ def _collect_groq_api_keys(root: Optional[Path] = None) -> List[str]:
     except Exception:
         pass
 
-    candidate_roots = []
+    candidate_roots: List[Path] = []
     if root is not None:
         candidate_roots.append(Path(root))
     candidate_roots.append(_resolve_codebase_root(None))
-    candidate_roots.append(Path(__file__).resolve().parents[4])
+    env_repo = (os.getenv("ARCHON_HOST_REPO") or "").strip()
+    if env_repo:
+        candidate_roots.append(Path(env_repo))
+    candidate_roots.extend([Path("/archon_workspace"), Path("/workspace"), Path("/app")])
+    for parent in Path(__file__).resolve().parents:
+        if (parent / "copilot_ide").is_dir() or (parent / "services").is_dir():
+            candidate_roots.append(parent)
 
     for base in candidate_roots:
-        settings_path = base / "copilot_ide" / "services" / "arcgen_service" / "output" / "llm_settings.json"
-        if settings_path.is_file():
-            try:
-                data = json.loads(settings_path.read_text(encoding="utf-8"))
-                keys_obj = data.get("keys") if isinstance(data, dict) else None
-                if isinstance(keys_obj, dict):
-                    raw_keys.append((keys_obj.get("groq") or "").strip())
-            except Exception:
-                pass
+        for rel_settings in (
+            Path("copilot_ide") / "services" / "arcgen_service" / "output" / "llm_settings.json",
+            Path("services") / "arcgen_service" / "output" / "llm_settings.json",
+        ):
+            settings_path = base / rel_settings
+            if settings_path.is_file():
+                try:
+                    data = json.loads(settings_path.read_text(encoding="utf-8"))
+                    keys_obj = data.get("keys") if isinstance(data, dict) else None
+                    if isinstance(keys_obj, dict):
+                        raw_keys.append((keys_obj.get("groq") or "").strip())
+                except Exception:
+                    pass
 
     deduped: List[str] = []
     for k in raw_keys:
@@ -1151,28 +1169,42 @@ def _gather_verbatim_change_context(
     tokens = [t for t in re.findall(r"[a-zA-Z0-9_]{3,}", (prompt or "").lower()) if t not in {"the", "and", "for", "with", "that", "add", "change", "edit", "update"}]
     if project_dir.name == "ecommerce_platform":
         roots = [project_dir]
+        extra_files: List[Path] = []
     else:
-        roots = [project_dir / d for d in ("conformance", "shared", "app", "copilot_ide/services/orchestrator_service/app")]
+        roots = [
+            project_dir / d
+            for d in (
+                "conformance",
+                "shared",
+                "copilot_ide/services/orchestrator_service/app",
+                "copilot_ide/services/arcgen_service/app",
+            )
+        ]
+        app_py = project_dir / "app.py"
+        extra_files = [app_py] if app_py.is_file() else []
 
     scored: List[Tuple[int, str]] = []
+    candidate_pys: List[Path] = list(extra_files)
     for rdir in roots:
         if not rdir.is_dir():
             continue
-        for py in sorted(rdir.rglob("*.py")):
-            if "__pycache__" in py.parts or ".venv" in py.parts:
-                continue
-            rel = py.relative_to(project_dir).as_posix()
-            if not _is_safe_edit_relpath(rel):
-                continue
-            try:
-                src = py.read_text(encoding="utf-8", errors="ignore")
-            except Exception:
-                continue
-            low_rel = rel.lower()
-            low_src = src.lower()
-            sc = sum(5 for t in tokens if t in low_rel) + sum(1 for t in tokens if t in low_src)
-            if sc > 0 or not chosen:
-                scored.append((sc, rel))
+        candidate_pys.extend(sorted(rdir.rglob("*.py")))
+
+    for py in candidate_pys:
+        if "__pycache__" in py.parts or ".venv" in py.parts:
+            continue
+        rel = py.relative_to(project_dir).as_posix()
+        if not _is_safe_edit_relpath(rel):
+            continue
+        try:
+            src = py.read_text(encoding="utf-8", errors="ignore")
+        except Exception:
+            continue
+        low_rel = rel.lower()
+        low_src = src.lower()
+        sc = sum(5 for t in tokens if t in low_rel) + sum(1 for t in tokens if t in low_src)
+        if sc > 0 or not chosen:
+            scored.append((sc, rel))
     scored.sort(key=lambda x: (-x[0], x[1]))
     for _sc, rel in scored[:5]:
         _add_file(rel, limit=4500)
@@ -1206,20 +1238,31 @@ def _extract_json_dict(raw_text: str) -> Dict[str, Any]:
 
 def _call_change_llm(sys_prompt: str, user_prompt: str, root: Optional[Path] = None) -> Dict[str, Any]:
     """Generate a PatchSet JSON dict using fast Groq first, then zero-expiry OmniKey."""
+    from conformance.healing.schemas import PatchSet
+
+    def _validate_patch_dict(parsed: Dict[str, Any]) -> Dict[str, Any]:
+        patch_set = PatchSet.model_validate(parsed)
+        if not patch_set.patches:
+            raise ValueError("Model returned an empty patch set.")
+        return parsed
+
     for api_key in _collect_groq_api_keys(root=root):
-        for model in ("openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b"):
+        for model in ("openai/gpt-oss-120b", "openai/gpt-oss-20b", "llama-3.3-70b-versatile", "qwen/qwen3-32b"):
             try:
+                payload: Dict[str, Any] = {
+                    "model": model,
+                    "messages": [
+                        {"role": "system", "content": sys_prompt},
+                        {"role": "user", "content": user_prompt},
+                    ],
+                    "temperature": 0.1,
+                    "max_tokens": 4096,
+                }
+                if "gpt-oss" in model:
+                    payload["reasoning_effort"] = "low"
                 req = urllib.request.Request(
                     "https://api.groq.com/openai/v1/chat/completions",
-                    data=json.dumps({
-                        "model": model,
-                        "messages": [
-                            {"role": "system", "content": sys_prompt},
-                            {"role": "user", "content": user_prompt},
-                        ],
-                        "temperature": 0.1,
-                        "max_tokens": 3000,
-                    }).encode("utf-8"),
+                    data=json.dumps(payload).encode("utf-8"),
                     headers={
                         "Authorization": f"Bearer {api_key}",
                         "Content-Type": "application/json",
@@ -1231,7 +1274,7 @@ def _call_change_llm(sys_prompt: str, user_prompt: str, root: Optional[Path] = N
                     body = json.loads(resp.read().decode("utf-8"))
                 raw = (((body.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
                 if raw:
-                    return _extract_json_dict(raw)
+                    return _validate_patch_dict(_extract_json_dict(raw))
             except urllib.error.HTTPError as exc:
                 if exc.code == 401:
                     break
@@ -1270,7 +1313,7 @@ def _call_change_llm(sys_prompt: str, user_prompt: str, root: Optional[Path] = N
                     parts = (cands_resp[0].get("content") or {}).get("parts") or [] if cands_resp else []
                     raw = "".join(str(p.get("text") or "") for p in parts if isinstance(p, dict)).strip()
                     if raw:
-                        return _extract_json_dict(raw)
+                        return _validate_patch_dict(_extract_json_dict(raw))
                 except Exception:
                     continue
     except Exception:
@@ -1300,11 +1343,23 @@ def generate_prompted_code_change(
     if not context_txt:
         raise ValueError(f"Could not find readable source files in '{proj_key}' for your prompt.")
 
-    schema_json = json.dumps(PatchSet.model_json_schema(), separators=(",", ":"))
+    contract_example = json.dumps(
+        {
+            "patches": [
+                {
+                    "path": "relative/path.py",
+                    "operation": "modify",
+                    "rationale": "Short explanation of the change",
+                    "edits": [{"search": "exact existing lines", "replace": "new lines"}],
+                }
+            ]
+        },
+        separators=(",", ":"),
+    )
     sys_prompt = (
         "You are Archon, a careful senior Python engineer.\n"
         "Implement ONLY the requested change safely and concisely.\n"
-        f"Respond ONLY with a valid JSON object matching this schema:\n{schema_json}\n"
+        f"Respond ONLY with a valid JSON object matching this exact structure (for operation='create', include 'content' instead of 'edits'):\n{contract_example}\n"
         "Rules:\n"
         "- Use exact relative paths (e.g. 'application/order_service.py' or 'shared/cli/tui.py').\n"
         "- For operation='modify', each edits[i].search MUST match a unique contiguous block verbatim from the provided source files.\n"
@@ -1602,7 +1657,7 @@ def process_discord_interaction(
             )
 
             def _run_change_fallback(tid: str, ch_prompt: str, proj: str, fpath: Optional[str], b_url: str, aid: str, tok: str) -> None:
-                time.sleep(5.0)
+                time.sleep(6.5)
                 claimed = claim_workspace_task(task_id=tid)
                 if not claimed:
                     return
