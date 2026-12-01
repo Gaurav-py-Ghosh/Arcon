@@ -686,9 +686,12 @@ class TestHealingCore(unittest.TestCase):
         with patch("conformance.classifier_agent.urllib.request.urlopen", return_value=_FakeResp(models_payload)):
             discovered = discover_omnikey_free_models("omnikey-test-123", max_models=6)
 
-        self.assertEqual(discovered[0], "auto")
+        self.assertEqual(discovered[0], "gemini-2.5-flash")
         self.assertIn("qwen/qwen3-coder:free", discovered)
         self.assertIn("minimax/minimax-m2.5:free", discovered)
+        self.assertIn("auto", discovered)
+        self.assertLess(discovered.index("gemini-2.5-flash"), discovered.index("auto"))
+        self.assertLess(discovered.index("qwen/qwen3-coder:free"), discovered.index("auto"))
         self.assertNotIn("imagen-3.0-generate-002", discovered)
         self.assertNotIn("flux-2-klein-9b", discovered)
 
@@ -697,13 +700,13 @@ class TestHealingCore(unittest.TestCase):
              patch("conformance.healing.agent._load_arcgen_keys", return_value={}), \
              patch(
                  "conformance.healing.agent.load_omnikey_config",
-                 return_value=("omnikey-test-123", "https://omnikey.example/v1beta", "auto", True),
+                 return_value=("omnikey-test-123", "https://omnikey.example/v1beta", "gemini-2.5-flash", True),
              ), \
              patch(
                  "conformance.healing.agent.discover_omnikey_free_models",
-                 return_value=["auto", "qwen/qwen3-coder:free"],
+                 return_value=["gemini-2.5-flash", "qwen/qwen3-coder:free", "auto"],
              ), \
-             patch("conformance.healing.agent._probe_ollama_model", return_value=None):
+             patch("conformance.healing.agent._probe_ollama_model", return_value="gemma3:4b"):
             with patch.dict(
                 os.environ,
                 {
@@ -717,9 +720,13 @@ class TestHealingCore(unittest.TestCase):
                 clear=False,
             ):
                 omni_prov = [name for name, _ in resolve_candidate_models(provider="omnikey")]
-                self.assertEqual(omni_prov, ["omnikey:auto", "omnikey:qwen/qwen3-coder:free"])
+                self.assertEqual(omni_prov, ["omnikey:gemini-2.5-flash", "omnikey:qwen/qwen3-coder:free", "omnikey:auto"])
                 omni_only = [name for name, _ in resolve_candidate_models()]
-                self.assertEqual(omni_only, ["omnikey:auto", "omnikey:qwen/qwen3-coder:free"])
+                self.assertEqual(omni_only, ["omnikey:gemini-2.5-flash", "omnikey:qwen/qwen3-coder:free", "omnikey:auto"])
+                # Bare default Ollama name (e.g. 'gemma3:4b') must NOT hijack cloud healing
+                bare_ollama_override = [name for name, _ in resolve_candidate_models(model_override="gemma3:4b")]
+                self.assertEqual(bare_ollama_override[0], "omnikey:gemini-2.5-flash")
+                self.assertFalse(any(n.startswith("ollama:") for n in bare_ollama_override), bare_ollama_override)
 
             with patch.dict(
                 os.environ,
@@ -734,14 +741,16 @@ class TestHealingCore(unittest.TestCase):
                 clear=False,
             ):
                 cands = [name for name, _ in resolve_candidate_models()]
-                self.assertTrue(cands[0].startswith("groq:"), cands)
-                self.assertIn("omnikey:auto", cands)
+                self.assertEqual(cands[0], "omnikey:gemini-2.5-flash", cands)
                 self.assertIn("omnikey:qwen/qwen3-coder:free", cands)
-                last_groq = max(i for i, n in enumerate(cands) if n.startswith("groq:"))
-                self.assertLess(last_groq, cands.index("omnikey:auto"))
+                self.assertIn("omnikey:auto", cands)
+                self.assertTrue(any(n.startswith("groq:") for n in cands), cands)
+                self.assertFalse(any(n.startswith("ollama:") for n in cands), cands)
+                first_groq = min(i for i, n in enumerate(cands) if n.startswith("groq:"))
+                self.assertLess(cands.index("omnikey:auto"), first_groq)
 
                 override_cands = [name for name, _ in resolve_candidate_models(model_override="omnikey:auto")]
-                self.assertEqual(override_cands[:2], ["omnikey:auto", "omnikey:qwen/qwen3-coder:free"])
+                self.assertEqual(override_cands[:3], ["omnikey:auto", "omnikey:gemini-2.5-flash", "omnikey:qwen/qwen3-coder:free"])
 
     def test_omnikey_chat_model_invoke_and_json_fallback(self):
         import io

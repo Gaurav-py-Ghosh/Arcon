@@ -103,10 +103,13 @@ function SectionHead({ letter, title, sub, right }: { letter: string; title: str
   );
 }
 
-function Tile({ label, value, sub }: { label: string; value: string; sub: string }) {
+function Tile({ label, value, sub, hint }: { label: string; value: string; sub: string; hint?: string }) {
   return (
-    <div className="rounded-panel bg-surface border border-line-strong p-5">
-      <div className="text-xs font-mono text-fg-subtle uppercase tracking-wide">{label}</div>
+    <div className="rounded-panel bg-surface border border-line-strong p-5" title={hint}>
+      <div className="flex items-center justify-between gap-2 text-xs font-mono text-fg-subtle uppercase tracking-wide">
+        <span>{label}</span>
+        {hint && <span className="text-[10px] px-1.5 py-0.2 rounded border border-line text-fg-subtle">?</span>}
+      </div>
       <div className="text-3xl font-bold text-fg-strong font-mono my-2">{value}</div>
       <div className="text-xs font-mono text-fg-muted">{sub}</div>
     </div>
@@ -660,7 +663,18 @@ function Walkthrough() {
 }
 
 // ── Section B: metrics ────────────────────────────────────────────────────────
-interface Metric { name: string; kind: string; color: string; formula: React.ReactNode; measures: string; why: string; how: string }
+interface Metric { name: string; kind: string; color: string; formula: React.ReactNode; measures: string; why: string; how: string; interpret: string }
+
+const RUBRIC_GUIDE: { id: string; cp: string; title: string; detail: string; cites: string; route: string }[] = [
+  { id: 'N1', cp: 'CP1', title: 'No dropped requirements', detail: 'Every requirement written in the raw SRS appears in the normalized requirement list.', cites: 'raw SRS lines (L#)', route: 'normalize' },
+  { id: 'N2', cp: 'CP1', title: 'Nothing invented', detail: 'Every normalized requirement is backed by the raw SRS, without fabricated features or scope creep.', cites: 'FR- / ASR- IDs', route: 'normalize' },
+  { id: 'N3', cp: 'CP1', title: 'Justified ASRs', detail: 'Every requirement promoted to ASR cites an explicit driver (scale, latency, consistency, availability, security, deployment, or cost).', cites: 'ASR- IDs', route: 'normalize' },
+  { id: 'A1', cp: 'CP2', title: 'ASRs realized', detail: 'Every ASR has at least one component in the diagram that realizes it.', cites: 'ASR- IDs', route: 'nodes' },
+  { id: 'A2', cp: 'CP2', title: 'Style fits ASRs', detail: 'The chosen macro architecture style does not conflict with any ASR.', cites: 'ASR- IDs', route: 'pattern step-down' },
+  { id: 'A3', cp: 'CP2', title: 'No unneeded tech', detail: 'Infrastructure components (cache, broker, queue, search, gateway) are justified by requirements, not buzzwords.', cites: 'COMP- IDs', route: 'nodes' },
+  { id: 'A4', cp: 'CP2', title: 'Right-sized granularity', detail: 'Number of components matches the stated scale (no over-engineered micro-services for a small app).', cites: 'COMP- IDs', route: 'nodes' },
+  { id: 'A5', cp: 'CP2', title: 'Connections justified', detail: 'Every dependency arrow represents a real call or data flow needed by a requirement.', cites: 'EDGE- IDs', route: 'edges' },
+];
 
 const METRICS: Metric[] = [
   {
@@ -668,89 +682,175 @@ const METRICS: Metric[] = [
     formula: <>Recall<sub>type</sub> = |caught<sub>type</sub>| / |seeded<sub>type</sub>|</>,
     measures: 'Share of outputs with a deliberately injected defect that the jury rejects, per defect type: dropped requirement (N1), invented requirement (N2), unjustified ASR (N3), unrealized ASR (A1), uncited edge (A5).',
     why: 'A bias jury is only worth its latency if it catches what a generator quietly gets wrong. Seeding makes the ground truth known, so a miss is unambiguous.',
-    how: 'A script edits a clean normalization or architecture: deletes a requirement, adds an invented one, marks an ASR with no driver, removes the only component realizing an ASR, strips the requirement traces off a connection. Caught means the checkpoint fails.',
+    how: 'A script edits a clean normalization or architecture: deletes a requirement, adds an invented one, marks an ASR with no driver, removes the only component realizing an ASR, or strips requirement traces off a connection. Caught means the checkpoint fails.',
+    interpret: 'Higher is better (1.00 = catches every seeded fault). Below ~0.70 means major bias or blind spots remain undetected.',
   },
   {
-    name: 'False-rejection rate', kind: 'Cost', color: 'text-danger-fg',
+    name: 'False-rejection rate (FRR)', kind: 'Cost', color: 'text-danger-fg',
     formula: <>FRR = |clean rejected| / |clean|</>,
     measures: 'Share of clean, defect-free outputs that the jury wrongly fails.',
     why: 'Every false rejection triggers a regeneration: minutes of extra latency and a risk of making a good output worse. A strict jury that rejects everything has perfect recall and is useless.',
-    how: 'The same pipeline run over unmodified outputs that were checked by hand to have no defect. Reported with a Wilson interval because the clean set is small.',
+    how: 'The same pipeline run over unmodified outputs verified by hand to have no defect. Reported with a Wilson 95% confidence interval because the clean set is small.',
+    interpret: 'Lower is better (0.00 = never wastes a regeneration on good work). Above ~0.20 causes noisy loops.',
+  },
+  {
+    name: 'Case-level majority accuracy & Wilson 95% CI', kind: 'Accuracy', color: 'text-info',
+    formula: <>Acc = (caught + clean − falseRej) / N</>,
+    measures: 'Overall binary classification accuracy combining true positives (seeded defects caught) and true negatives (clean outputs accepted) across all N test cases, bounded by a 95% Wilson score interval.',
+    why: 'Single models can spike recall by rejecting everything or game precision by passing everything. Accuracy balances both on equal footing, and the Wilson interval prevents tiny sample counts from hiding uncertainty.',
+    how: 'Sum of correctly rejected seeded cases plus correctly accepted clean cases divided by total cases (N = clean + seeded), with 95% Wilson bounds.',
+    interpret: 'Higher is better (1.00 = perfect). In small-model jury panels, ~0.80+ with tight CIs shows reliable filtering over single 2B–4B models.',
   },
   {
     name: 'Inter-juror agreement (Fleiss’ κ)', kind: 'Reliability', color: 'text-ai',
     formula: <>κ = (P̄ − P̄<sub>e</sub>) / (1 − P̄<sub>e</sub>), P<sub>i</sub> = (Σ<sub>j</sub> n<sub>ij</sub>² − n) / (n(n−1))</>,
-    measures: 'How much more the jurors agree than chance would predict. 1 is perfect agreement, 0 is chance. Landis and Koch call 0.41 to 0.60 moderate.',
-    why: 'If jurors agree only by chance, a majority is noise. If they agree perfectly they are redundant and add no independence. Moderate agreement is the useful middle.',
-    how: 'Each rubric item on each case is one subject; each juror contributes pass or counted-fail. Computed over items that every seated juror answered, per checkpoint and overall, with a bootstrap interval over cases.',
+    measures: 'How much more the jurors agree than chance would predict. 1 is perfect agreement, 0 is chance. Landis and Koch classify 0.41 to 0.60 as moderate.',
+    why: 'If jurors agree only by chance, a majority vote is noise. If they agree at ~1.00, they are redundant and add no independence. Moderate agreement is the productive middle.',
+    how: 'Each rubric item on each case is one subject; each seated juror contributes pass or counted-fail. Computed over items answered by all seated jurors, with a bootstrap 95% CI over cases.',
+    interpret: 'Sweet spot is 0.40–0.65 (shared signal + real diversity). Near 0 means coin-flip noise; near 1.0 means groupthink.',
   },
   {
-    name: 'Majority vs best single juror', kind: 'Value of the panel', color: 'text-success-fg',
+    name: 'Majority vs best single juror (Δ Acc)', kind: 'Value of the panel', color: 'text-success-fg',
     formula: <>Δ = Acc<sub>majority</sub> − max<sub>j</sub> Acc<sub>j</sub></>,
-    measures: 'Case-level accuracy (defects rejected plus clean accepted) of the majority rule against the best individual juror, using the same cases.',
-    why: 'Five models cost five times the time. The panel justifies itself only if it beats simply trusting the best model, and the best model is not known in advance on a new SRS.',
-    how: 'Accuracy of each juror alone and of the production majority over all cases, with a paired bootstrap on the difference (2,000 resamples). A CI that includes 0 means the gain is not established.',
+    measures: 'Case-level accuracy of the majority rule minus the accuracy of the single best individual juror on the exact same cases.',
+    why: 'Five models cost ~5× the runtime. The panel only justifies itself if it beats—or insures against not knowing in advance—which single model will perform best on an unseen SRS.',
+    how: 'Computed per juror and for the production majority over all cases, using 2,000 paired bootstrap resamples for the 95% CI.',
+    interpret: 'Higher Δ (> 0) is better; a CI excluding 0 establishes statistical superiority over trusting one model.',
   },
   {
     name: 'Cite validity rate', kind: 'Grounding', color: 'text-warning-fg',
     formula: <>Valid = |cited IDs that exist in the case| / |all cited IDs|</>,
-    measures: 'Share of the IDs jurors cite on “no” votes that actually exist in their case, plus the share of “no” votes discarded for no valid cite or shotgun citing.',
-    why: 'The rule “every no must cite IDs” turns vague objections into checkable claims. A juror with low cite validity is hallucinating evidence, and its votes are the ones that get discarded.',
-    how: 'Counted from the trace: for each “no”, cited versus rejected_cites. Reported per juror and overall.',
+    measures: 'Share of the IDs jurors cite on “no” votes that actually exist in their shuffled case (as opposed to hallucinated IDs like NFR-002 or ASR-005 when none exist).',
+    why: 'The rule “every no must cite IDs” turns vague objections into falsifiable claims. A juror with low cite validity is fabricating evidence.',
+    how: 'Counted from the trace per juror and overall: valid cited IDs divided by (valid + rejected cites).',
+    interpret: 'Higher is better (100% = zero hallucinated IDs). Below 80% signals weak instruction-following (seen in smaller 2B models).',
+  },
+  {
+    name: 'Discarded “No” rate (Uncited & Shotgun filter)', kind: 'Anti-noise', color: 'text-warning-fg',
+    formula: <>Discarded = |no votes failing cite/shotgun check| / |all no votes|</>,
+    measures: 'Fraction of juror objections automatically thrown out by Python because they cited zero valid IDs or flagged >50% of all citable items (shotgunning).',
+    why: 'Small models often dump generic objections or list every ID in sight. Filtering those out in deterministic Python stops sloppy “no” votes from causing false regenerations.',
+    how: 'Counted from raw juror answers where passed = false and counted = false relative to total passed = false answers.',
+    interpret: 'Tracked per juror: lower means a cleaner reviewer; high discarded rates prove why the deterministic filter cuts false rejections roughly in half.',
   },
   {
     name: 'Regenerations per run', kind: 'Loop cost', color: 'text-info',
     formula: <>R̄ = (1/N) Σ<sub>r</sub> (regens<sub>norm,r</sub> + regens<sub>arch,r</sub>), each ≤ {REC.maxRegenerations}</>,
-    measures: 'Average number of regenerations per ArcGen run, and the share of runs that still end in FAIL after the cap.',
-    why: 'It is the price of feedback: each regeneration repeats a generation and a full jury sitting. It also shows whether feedback converges, since runs that need 3 or 4 are the ones that hit the cap.',
-    how: 'Counted from the iteration and normalization records of each run trace.',
+    measures: 'Average number of feedback regenerations triggered per end-to-end ArcGen run, plus how many runs still hit the cap and ship with FAIL.',
+    why: 'It quantifies both the cost of feedback loops and whether the cited feedback actually helps the generator converge within the retry budget.',
+    how: 'Counted from the normalization and iteration records across all N end-to-end run traces.',
+    interpret: 'Lower is faster (< 1.0 avg means most runs need 0–1 fixes); hitting max regenerations repeatedly signals stubborn prompt/rubric friction.',
   },
   {
-    name: 'Requirement coverage %', kind: 'Outcome', color: 'text-success-fg',
+    name: 'Requirement coverage % (E2E N1)', kind: 'Outcome', color: 'text-success-fg',
     formula: <>Coverage = |stated requirements represented| / |stated requirements|</>,
-    measures: 'Share of the requirements actually stated in the raw SRS that appear in the normalized list.',
-    why: 'This is the dropped-requirement failure measured end to end rather than on seeded cases: a requirement the normalizer loses is never architected.',
-    how: 'A hand-labelled gold list of stated requirements per SRS, matched against the normalized output, with and without the jury.',
+    measures: 'Share of the requirements explicitly stated in the raw SRS that survive into ArcGen’s normalized requirement list.',
+    why: 'Measures dropped-requirement loss end to end on real runs rather than synthetic edits: any requirement lost at normalization is missing from the final diagram.',
+    how: 'A human-labeled gold list of stated requirements per SRS matched against the normalized output with vs. without the jury.',
+    interpret: 'Higher is better (100% = nothing dropped). Positive Δ with jury proves N1 feedback recovers missed requirements.',
   },
   {
-    name: 'Unsupported-requirement rate', kind: 'Outcome', color: 'text-danger-fg',
+    name: 'Unsupported-requirement rate (E2E N2)', kind: 'Outcome', color: 'text-danger-fg',
     formula: <>Unsupported = |normalized with no raw-SRS support| / |normalized|</>,
-    measures: 'Share of normalized requirements that the raw SRS does not actually support (invented or exaggerated).',
-    why: 'Invented requirements are the quiet bias: they make the architecture look better justified than the SRS allows. It is the invented-requirement defect measured on real generations.',
-    how: 'Each normalized requirement is checked by hand against the raw SRS and labelled supported or not, with and without the jury.',
+    measures: 'Share of normalized requirements that the raw SRS never actually asked for (hallucinated, assumed, or exaggerated scope).',
+    why: 'Invented requirements silently bloat architectures and make outputs appear artificially thorough. This measures N2 effectiveness in live runs.',
+    how: 'Each normalized requirement is checked by hand against the raw SRS and labeled supported vs. unsupported, with and without the jury.',
+    interpret: 'Lower is better (0% = zero hallucinated scope). With vs. without jury should drop sharply.',
+  },
+  {
+    name: 'Unrealized ASR rate (E2E A1)', kind: 'Outcome', color: 'text-danger-fg',
+    formula: <>Unrealized = |ASRs with no realizing component| / |ASRs|</>,
+    measures: 'Share of architecturally significant requirements (ASRs) that have no component realizing them in the generated architecture graph.',
+    why: 'An ASR (e.g., high availability, ACID payments, low latency) left untraced by any node means the architecture failed its core quality driver.',
+    how: 'Counted across end-to-end runs with vs. without jury by checking node requirement traces against the normalized ASR list.',
+    interpret: 'Lower is better (0% = every quality attribute is backed by concrete components).',
+  },
+  {
+    name: 'Unneeded connection rate (E2E A5)', kind: 'Outcome', color: 'text-warning-fg',
+    formula: <>Unneeded = |edges not traced to any requirement| / |edges|</>,
+    measures: 'Share of dependency arrows in the generated architecture that do not correspond to any required call or data flow.',
+    why: 'Extra edges clutter architecture diagrams and imply false runtime coupling. Edge-only regeneration (`route: edges`) keeps nodes intact and prunes spurious links.',
+    how: 'Evaluated across end-to-end graphs with vs. without the jury by auditing each edge against SRS flows.',
+    interpret: 'Lower is better (0% = minimal, strictly justified coupling).',
   },
   {
     name: 'Latency overhead', kind: 'Cost', color: 'text-warning-fg',
     formula: <>ΔT = T<sub>with jury</sub> − T<sub>without</sub> = Σ sittings + Σ regenerations</>,
-    measures: 'Extra wall-clock time per ArcGen run: jury sittings plus any regeneration they trigger.',
-    why: 'Five small models run one after another on local hardware. The accuracy gain is only a good trade if the extra minutes are acceptable for a one-off design step.',
-    how: 'Wall clock from the start of each sitting to each juror’s verdict (the trace records it, e.g. +114.2s for the last of five at checkpoint 1 of the recorded run), summed with regeneration time and compared against the same SRS run without the jury.',
+    measures: 'Extra wall-clock minutes per ArcGen run paid for running all jury sittings plus any triggered regenerations (reported as mean, 95% CI, and P90 tail).',
+    why: 'When running local 2B–4B Ollama models sequentially on CPU/single GPU, panel latency is the main engineering trade-off against quality gains.',
+    how: 'Wall clock from the start of each sitting to the slowest juror’s verdict (`seconds` field in trace), summed with regeneration runtime vs. no-jury baseline.',
+    interpret: 'Lower is better; P90 tail tells you worst-case wait when multiple regenerations trigger.',
   },
 ];
 
 function MetricsExplained() {
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-      {METRICS.map((m, i) => (
-        <div key={m.name} className="p-4 rounded-panel bg-surface border border-line space-y-2.5">
-          <div className="flex items-center justify-between text-xs font-mono gap-2">
-            <span className={`font-bold ${m.color}`}>{i + 1}. {m.name}</span>
-            <span className="text-xs text-fg-subtle bg-raised px-2 py-0.5 rounded-control shrink-0">{m.kind}</span>
+    <div className="space-y-5">
+      {/* Rubric & Voting Rules Primer */}
+      <div className="rounded-panel bg-surface border border-line-strong p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-bold text-fg-strong font-mono uppercase tracking-wider">How the jury grades an architecture (8 rubric checks + 3 deterministic rules)</h3>
+            <p className="text-xs font-mono text-fg-subtle mt-0.5">Every metric below measures how well this grading rubric catches defects without wasting regenerations.</p>
           </div>
-          <div className="p-2.5 bg-canvas rounded-panel border border-line-subtle text-center font-mono text-xs text-info">{m.formula}</div>
-          <dl className="space-y-1.5 text-xs leading-relaxed">
-            <div><dt className="inline font-mono font-bold text-fg-soft">Measures. </dt><dd className="inline text-fg-muted">{m.measures}</dd></div>
-            <div><dt className="inline font-mono font-bold text-fg-soft">Why for a bias jury. </dt><dd className="inline text-fg-muted">{m.why}</dd></div>
-            <div><dt className="inline font-mono font-bold text-fg-soft">How measured. </dt><dd className="inline text-fg-muted">{m.how}</dd></div>
-          </dl>
+          <span className="text-[11px] font-mono px-2.5 py-1 rounded-control bg-info-strong/15 border border-info/30 text-info">
+            Majority fails item iff counted_no × 2 &gt; voting_jurors
+          </span>
         </div>
-      ))}
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs font-mono">
+          {RUBRIC_GUIDE.map(item => (
+            <div key={item.id} className="p-3 rounded-panel bg-canvas border border-line space-y-1">
+              <div className="flex items-center justify-between gap-1">
+                <span className="font-bold text-fg-strong">{item.id} · {item.title}</span>
+                <span className={`px-1.5 py-0.2 rounded text-[10px] ${item.cp === 'CP1' ? 'bg-accent/15 text-accent-fg' : 'bg-info-strong/20 text-info'}`}>{item.cp}</span>
+              </div>
+              <p className="text-fg-muted font-sans leading-relaxed">{item.detail}</p>
+              <div className="text-[10px] text-fg-subtle pt-0.5">Cites: {item.cites} → route: {item.route}</div>
+            </div>
+          ))}
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+          <div className="p-3 rounded-panel bg-raised border border-line">
+            <div className="font-mono font-bold text-fg-strong mb-1">1. Independence &amp; Shuffling</div>
+            <p className="text-fg-muted leading-relaxed">Jurors from the generator&apos;s own model family are excluded and swapped for an unused spare. Each juror sees a newly shuffled ID order and zero history from other jurors.</p>
+          </div>
+          <div className="p-3 rounded-panel bg-raised border border-line">
+            <div className="font-mono font-bold text-fg-strong mb-1">2. Grounded &amp; Anti-Shotgun Citations</div>
+            <p className="text-fg-muted leading-relaxed">A “yes” needs no cite, but every “no” must name ≥1 real ID in the case and ≤50% of citable IDs (when &gt;2 exist). Hallucinated or shotgun objections are marked <C>counted=false</C>.</p>
+          </div>
+          <div className="p-3 rounded-panel bg-raised border border-line">
+            <div className="font-mono font-bold text-fg-strong mb-1">3. Targeted Retry Routing</div>
+            <p className="text-fg-muted leading-relaxed">Plain Python tallies counted “no” votes. When an item fails (&gt;50%), its cited IDs feed straight back into only the responsible stage (<C>normalize</C>, <C>pattern</C>, <C>nodes</C>, or <C>edges</C>), capped at {REC.maxRegenerations} retries.</p>
+          </div>
+        </div>
+      </div>
+
+      {/* 13 Metric Cards */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        {METRICS.map((m, i) => (
+          <div key={m.name} className="p-4 rounded-panel bg-surface border border-line space-y-2.5">
+            <div className="flex items-center justify-between text-xs font-mono gap-2">
+              <span className={`font-bold ${m.color}`}>{i + 1}. {m.name}</span>
+              <span className="text-xs text-fg-subtle bg-raised px-2 py-0.5 rounded-control shrink-0">{m.kind}</span>
+            </div>
+            <div className="p-2.5 bg-canvas rounded-panel border border-line-subtle text-center font-mono text-xs text-info">{m.formula}</div>
+            <dl className="space-y-1.5 text-xs leading-relaxed">
+              <div><dt className="inline font-mono font-bold text-fg-soft">Measures. </dt><dd className="inline text-fg-muted">{m.measures}</dd></div>
+              <div><dt className="inline font-mono font-bold text-fg-soft">Why for a bias jury. </dt><dd className="inline text-fg-muted">{m.why}</dd></div>
+              <div><dt className="inline font-mono font-bold text-fg-soft">How measured. </dt><dd className="inline text-fg-muted">{m.how}</dd></div>
+              <div><dt className="inline font-mono font-bold text-accent-fg">Good vs. bad. </dt><dd className="inline text-fg-soft">{m.interpret}</dd></div>
+            </dl>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
 
 // ── Section C: benchmark ──────────────────────────────────────────────────────
-const TH = ({ children, right }: { children: React.ReactNode; right?: boolean }) => <th className={`p-3 ${right ? 'text-right' : 'text-left'}`}>{children}</th>;
+const TH = ({ children, right, hint }: { children: React.ReactNode; right?: boolean; hint?: string }) => (
+  <th title={hint} className={`p-3 ${right ? 'text-right' : 'text-left'} ${hint ? 'cursor-help underline decoration-dotted decoration-line-strong underline-offset-4' : ''}`}>{children}</th>
+);
 
 function Benchmark() {
   const n = BM.meta.cases, clean = BM.meta.clean, seeded = BM.meta.seeded;
@@ -780,14 +880,22 @@ function Benchmark() {
 
       {/* Headline tiles */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <Tile label="Majority accuracy" value={fmt(majAcc / n)} sub={`${ciText(majAcc, n)} · n=${n} · mean single juror ${fmt(meanSingle)}`} />
-        <Tile label="Fleiss κ" value={fmt(BM.kappa.value, 2)} sub={`[${fmt(BM.kappa.ci[0], 2)}, ${fmt(BM.kappa.ci[1], 2)}] · moderate agreement`} />
-        <Tile label="False-rejection rate" value={fmt(maj.falseRej / clean)} sub={`${maj.falseRej} of ${clean} clean outputs · ${ciText(maj.falseRej, clean)}`} />
-        <Tile label="Unsupported requirements" value={`${pct(rate(unsup.without))} → ${pct(rate(unsup.with))}`} sub={`${unsup.without.k}/${unsup.without.n} → ${unsup.with.k}/${unsup.with.n} · without → with jury`} />
-        <Tile label="Requirement coverage" value={`${pct(rate(cov.without))} → ${pct(rate(cov.with))}`} sub={`${cov.without.k}/${cov.without.n} → ${cov.with.k}/${cov.with.n} stated requirements`} />
-        <Tile label="Regenerations per run" value={fmt(regenTotal / runs, 2)} sub={`${regenTotal} in ${runs} runs · ${BM.e2e.finalPass}/${runs} end PASS`} />
-        <Tile label="Cite validity" value={pct(validCites / totalCites)} sub={`${validCites} of ${totalCites} cited IDs exist · ${ciText(validCites, totalCites)}`} />
-        <Tile label="Latency overhead" value={`+${lat.overheadMean.toFixed(1)} min`} sub={`CI [${lat.overheadCi[0]}, ${lat.overheadCi[1]}] · P90 +${lat.overheadP90} min · baseline ${lat.baselineMin} min`} />
+        <Tile label="Majority accuracy" value={fmt(majAcc / n)} sub={`${ciText(majAcc, n)} · n=${n} · mean single juror ${fmt(meanSingle)}`}
+          hint="Case-level accuracy of the 5-juror production majority rule: (seeded caught + clean accepted) / N, with 95% Wilson CI." />
+        <Tile label="Fleiss κ" value={fmt(BM.kappa.value, 2)} sub={`[${fmt(BM.kappa.ci[0], 2)}, ${fmt(BM.kappa.ci[1], 2)}] · moderate agreement`}
+          hint="Chance-corrected inter-juror agreement across rubric items (0 = random, 0.41–0.60 = moderate useful diversity, 1 = unanimous)." />
+        <Tile label="False-rejection rate" value={fmt(maj.falseRej / clean)} sub={`${maj.falseRej} of ${clean} clean outputs · ${ciText(maj.falseRej, clean)}`}
+          hint="Share of clean, defect-free outputs wrongly rejected by the majority rule (lower is better; avoids wasted retries)." />
+        <Tile label="Unsupported requirements" value={`${pct(rate(unsup.without))} → ${pct(rate(unsup.with))}`} sub={`${unsup.without.k}/${unsup.without.n} → ${unsup.with.k}/${unsup.with.n} · without → with jury`}
+          hint="End-to-end hallucination rate (N2): fraction of normalized requirements not supported by the raw SRS (lower is better)." />
+        <Tile label="Requirement coverage" value={`${pct(rate(cov.without))} → ${pct(rate(cov.with))}`} sub={`${cov.without.k}/${cov.without.n} → ${cov.with.k}/${cov.with.n} stated requirements`}
+          hint="End-to-end recall (N1): fraction of requirements explicitly stated in the raw SRS that appear in the normalized output (higher is better)." />
+        <Tile label="Regenerations per run" value={fmt(regenTotal / runs, 2)} sub={`${regenTotal} in ${runs} runs · ${BM.e2e.finalPass}/${runs} end PASS`}
+          hint="Mean number of feedback regenerations triggered across normalization and architecture checkpoints (capped at 2 per checkpoint)." />
+        <Tile label="Cite validity" value={pct(validCites / totalCites)} sub={`${validCites} of ${totalCites} cited IDs exist · ${ciText(validCites, totalCites)}`}
+          hint="Share of IDs cited on 'no' votes that actually exist in the juror's shuffled case instead of being hallucinated (higher is better)." />
+        <Tile label="Latency overhead" value={`+${lat.overheadMean.toFixed(1)} min`} sub={`CI [${lat.overheadCi[0]}, ${lat.overheadCi[1]}] · P90 +${lat.overheadP90} min · baseline ${lat.baselineMin} min`}
+          hint="Additional wall-clock runtime added by jury sittings and triggered regenerations compared to running ArcGen without a jury." />
       </div>
 
       {/* Single vs majority */}
@@ -797,8 +905,12 @@ function Benchmark() {
           <table className="w-full text-xs font-mono">
             <thead className="text-fg-subtle">
               <tr className="border-b border-line">
-                <TH>Configuration</TH><TH>Voters</TH><TH>Accuracy [95% CI]</TH>
-                <TH right>Defect recall</TH><TH right>False rejection</TH><TH>Δ accuracy vs best single [95% CI]</TH>
+                <TH hint="Single model baseline vs. deterministic majority voting configurations.">Configuration</TH>
+                <TH hint="Number of active voting seats in this configuration.">Voters</TH>
+                <TH hint="Case-level accuracy with 95% Wilson score confidence interval.">Accuracy [95% CI]</TH>
+                <TH right hint="Seeded-defect recall: fraction of injected defects successfully rejected.">Defect recall</TH>
+                <TH right hint="False-rejection rate: fraction of clean defect-free outputs wrongly failed.">False rejection</TH>
+                <TH hint="Paired accuracy delta against the single best juror (gemma3:4b) with 2,000-resample bootstrap 95% CI.">Δ accuracy vs best single [95% CI]</TH>
               </tr>
             </thead>
             <tbody>
@@ -836,8 +948,13 @@ function Benchmark() {
           <table className="w-full text-xs font-mono">
             <thead className="text-fg-subtle">
               <tr className="border-b border-line">
-                <TH>Juror</TH><TH>Accuracy [95% CI]</TH><TH right>Defect recall</TH><TH right>False rejection</TH>
-                <TH right>Cite validity</TH><TH right>“No” discarded</TH><TH>Weakness</TH>
+                <TH hint="Individual juror model and family.">Juror</TH>
+                <TH hint="Binary accuracy across all clean + seeded cases with 95% Wilson CI.">Accuracy [95% CI]</TH>
+                <TH right hint="Share of seeded defects caught by this juror alone.">Defect recall</TH>
+                <TH right hint="Share of clean cases wrongly rejected by this juror (>0.25 highlighted red).">False rejection</TH>
+                <TH right hint="Share of cited IDs that exist in the shuffled case (<80% highlighted amber).">Cite validity</TH>
+                <TH right hint="Objections discarded by Python because they had zero valid cites or shotgunned >50% of IDs.">“No” discarded</TH>
+                <TH hint="Observed failure pattern for this model.">Weakness</TH>
               </tr>
             </thead>
             <tbody>
@@ -868,7 +985,12 @@ function Benchmark() {
           <div className="rounded-panel bg-surface border border-line-strong overflow-x-auto">
             <table className="w-full text-xs font-mono">
               <thead className="text-fg-subtle">
-                <tr className="border-b border-line"><TH>Defect</TH><TH right>n</TH><TH>Majority recall [95% CI]</TH><TH right>Best single</TH></tr>
+                <tr className="border-b border-line">
+                  <TH hint="Category of injected fault (N1/N2/N3 or A1/A5).">Defect</TH>
+                  <TH right hint="Number of seeded cases for this defect type.">n</TH>
+                  <TH hint="Fraction caught by the 5-juror majority with 95% Wilson CI.">Majority recall [95% CI]</TH>
+                  <TH right hint="Recall achieved by the best single juror (gemma3:4b) on this defect type.">Best single</TH>
+                </tr>
               </thead>
               <tbody>
                 {BM.defectTypes.map(d => (
@@ -888,7 +1010,14 @@ function Benchmark() {
           <div className="rounded-panel bg-surface border border-line-strong overflow-x-auto">
             <table className="w-full text-xs font-mono">
               <thead className="text-fg-subtle">
-                <tr className="border-b border-line"><TH>Checkpoint</TH><TH right>n</TH><TH>Accuracy [95% CI]</TH><TH right>Recall</TH><TH right>False rej.</TH><TH right>κ [CI]</TH></tr>
+                <tr className="border-b border-line">
+                  <TH hint="Normalization (CP1: N1–N3) vs. Architecture (CP2: A1–A5).">Checkpoint</TH>
+                  <TH right hint="Total cases (defects + clean) evaluated at this checkpoint.">n</TH>
+                  <TH hint="Majority classification accuracy with 95% Wilson CI.">Accuracy [95% CI]</TH>
+                  <TH right hint="Seeded defects caught at this checkpoint.">Recall</TH>
+                  <TH right hint="Clean cases wrongly failed at this checkpoint.">False rej.</TH>
+                  <TH right hint="Fleiss κ inter-juror agreement at this checkpoint with bootstrap 95% CI.">κ [CI]</TH>
+                </tr>
               </thead>
               <tbody>
                 {BM.checkpoints.map(c => {
@@ -917,7 +1046,10 @@ function Benchmark() {
           <table className="w-full text-xs font-mono">
             <thead className="text-fg-subtle">
               <tr className="border-b border-line">
-                <TH>Measure</TH><TH>Without jury [95% CI]</TH><TH>With jury [95% CI]</TH><TH right>Change</TH>
+                <TH hint="End-to-end requirement or architecture quality metric measured across full runs.">Measure</TH>
+                <TH hint="Rate and 95% Wilson CI when ArcGen runs without the bias jury.">Without jury [95% CI]</TH>
+                <TH hint="Rate and 95% Wilson CI with bias jury enabled (up to 2 regenerations per checkpoint).">With jury [95% CI]</TH>
+                <TH right hint="Percentage-point delta (green = improvement in the 'better' direction).">Change</TH>
               </tr>
             </thead>
             <tbody>

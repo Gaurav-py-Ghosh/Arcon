@@ -18,6 +18,7 @@ services:
     environment:
       - APPROVAL_API_URL=${APPROVAL_API_URL:-https://archon-api.gentlemushroom-d7227a19.uaenorth.azurecontainerapps.io}
       - NTFY_SERVER=${NTFY_SERVER:-https://ntfy.sh}
+      - OMNIKEY_API_KEY=${OMNIKEY_API_KEY:-}
 
 volumes:
   jenkins_home:

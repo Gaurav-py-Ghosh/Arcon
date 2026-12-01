@@ -262,7 +262,7 @@ def resolve_candidate_models(
             return
         seen_ok: list[str] = []
         candidates_ok = ([preferred_model.strip()] if (preferred_model or "").strip() else []) + discover_omnikey_free_models(
-            key, base_url, max_models=2
+            key, base_url, max_models=5
         )
         for m in candidates_ok:
             clean_m = (m or "").strip()
@@ -321,10 +321,27 @@ def resolve_candidate_models(
                     (os.getenv("GROQ_API_KEY_2") or "").strip(),
                 ):
                     _add_groq(k, ov_model)
-            elif ov_prov == "ollama" and _probe_ollama_model():
-                raw_specs.append(("ollama", "ollama", "", ov_model))
+            elif ov_prov == "ollama":
+                has_cloud = bool(
+                    ok_key
+                    or fl_env_key
+                    or ide_keys.get("freellmapi")
+                    or ide_keys.get("openai")
+                    or ide_keys.get("gemini")
+                    or ide_keys.get("groq")
+                    or arcgen_keys.get("groq")
+                    or (os.getenv("OPENAI_API_KEY") or "").strip()
+                    or (os.getenv("GOOGLE_API_KEY") or "").strip()
+                    or (os.getenv("GROQ_API_KEY") or "").strip()
+                    or (os.getenv("GROQ_API_KEY_2") or "").strip()
+                )
+                explicit_ollama = (model_override or "").strip().lower().startswith("ollama:")
+                if (explicit_ollama or not has_cloud) and _probe_ollama_model():
+                    raw_specs.append(("ollama", "ollama", "", ov_model))
 
-        # 2. User-saved IDE/ArcGen settings run ahead of fallback .env keys.
+        # 2. OmniKey (zero-expiry, best free models via auto-router) goes first by default;
+        #    local Ollama is only a last resort when no cloud provider is configured.
+        _add_omnikey(ok_key, ok_url, ok_model)
         _add_freellmapi(ide_keys.get("freellmapi", ""), fl_ide_url, fl_ide_model)
         _add_freellmapi(fl_env_key, fl_env_url, fl_env_model)
         if ide_keys.get("openai"):
@@ -349,8 +366,8 @@ def resolve_candidate_models(
                 else:
                     raw_specs.append((prov, val, "", ""))
         # Zero-expiry OmniKey auto-router sits right behind fast Groq and ahead of local Ollama.
-        _add_omnikey(ok_key, ok_url, ok_model)
-        raw_specs.append(("ollama", "ollama", "", ""))
+        if not any(s[0] != "ollama" and s[1] for s in raw_specs):
+            raw_specs.append(("ollama", "ollama", "", ""))
 
     models: List[tuple[str, Any]] = []
     errors: List[str] = []

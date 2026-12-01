@@ -43,11 +43,11 @@ DEFAULT_FREELLMAPI_URL = (
 
 DEFAULT_OMNIKEY_URL = "https://omnikey-ai-unified-key-manager.onrender.com/v1beta"
 OMNIKEY_FALLBACK_MODELS = (
-    "auto",
-    "qwen/qwen3-coder:free",
-    "minimax/minimax-m2.5:free",
-    "qwen/qwen3-next-80b-a3b-instruct:free",
     "gemini-2.5-flash",
+    "qwen/qwen3-coder:free",
+    "qwen/qwen3-next-80b-a3b-instruct:free",
+    "minimax/minimax-m2.5:free",
+    "auto",
 )
 _OMNIKEY_MODELS_CACHE: Dict[Tuple[str, str], Tuple[float, List[str]]] = {}
 
@@ -144,7 +144,7 @@ def load_omnikey_config() -> Tuple[str, str, str, bool]:
     model = (
         ide_keys.get("omnikey_model")
         or (os.getenv("OMNIKEY_MODEL") or "").strip()
-        or "auto"
+        or "gemini-2.5-flash"
     )
     return api_key, normalize_omnikey_url(raw_url), model, from_env
 
@@ -170,12 +170,15 @@ def discover_omnikey_free_models(
 
     excluded = ("imagen", "flux", "embed", "whisper", "tts", "audio", "clip", "vision")
     preferred = (
-        "qwen/qwen3-coder:free",
-        "minimax/minimax-m2.5:free",
-        "qwen/qwen3-next-80b-a3b-instruct:free",
         "gemini-2.5-flash",
         "gemini-3.5-flash",
+        "qwen/qwen3-coder:free",
+        "qwen/qwen3-next-80b-a3b-instruct:free",
         "deepseek-ai/deepseek-v4-flash",
+        "deepseek/deepseek-chat-v3-0324:free",
+        "qwen/qwen3-235b-a22b:free",
+        "meta-llama/llama-3.3-70b-instruct:free",
+        "minimax/minimax-m2.5:free",
     )
 
     try:
@@ -201,16 +204,20 @@ def discover_omnikey_free_models(
             if raw_name not in live_names:
                 live_names.append(raw_name)
 
-        ordered: List[str] = ["auto"]
+        ordered: List[str] = []
         live_set = set(live_names)
         for pref in preferred:
             if pref in live_set and pref not in ordered:
                 ordered.append(pref)
+        if "auto" in live_set and "auto" not in ordered:
+            ordered.append("auto")
         for name in live_names:
             if name not in ordered and ":free" in name.lower():
                 ordered.append(name)
-        if len(ordered) == 1:
+        if not ordered:
             ordered = list(OMNIKEY_FALLBACK_MODELS)
+        elif "auto" not in ordered:
+            ordered.append("auto")
         _OMNIKEY_MODELS_CACHE[cache_key] = (now, ordered)
         return ordered[:max_models]
     except Exception:
