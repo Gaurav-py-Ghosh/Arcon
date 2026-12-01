@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -133,8 +134,7 @@ def filter_eligible_violations(
             custom_ruleset or audit_data.get("customRuleset"),
         ).get("ruleset", {})
         bp_name = audit_data.get("blueprint", {}).get("name", "blueprint")
-        assessed_ok: List[Dict[str, Any]] = []
-        for v in eligible:
+        def _assess_one(v: Dict[str, Any]):
             neighbours = [
                 f"{e['target']} ({e.get('targetLayer', '?')})"
                 for e in edges
@@ -150,14 +150,24 @@ def filter_eligible_violations(
                     blueprint_name=bp_name,
                     model_choice=active_provider,
                 )
-                if verdict.verdict == "fix":
-                    assessed_ok.append(v)
-                else:
-                    skipped.append({"id": v["id"], "reason": f"assessor marked '{verdict.verdict}': {verdict.summary}"})
+                return v, verdict, None
             except Exception as exc:
+                return v, None, exc
+
+        assessed_ok: List[Dict[str, Any]] = []
+        max_workers = max(1, min(4, len(eligible)))
+        with ThreadPoolExecutor(max_workers=max_workers) as pool:
+            results = list(pool.map(_assess_one, eligible))
+
+        for v, verdict, err in results:
+            if err is not None:
                 # If assessor fails on one edge, keep it eligible rather than silently dropping everything.
                 assessed_ok.append(v)
-                skipped.append({"id": v["id"], "reason": f"assessor skipped check ({exc}); kept eligible"})
+                skipped.append({"id": v["id"], "reason": f"assessor skipped check ({err}); kept eligible"})
+            elif verdict is not None and verdict.verdict == "fix":
+                assessed_ok.append(v)
+            elif verdict is not None:
+                skipped.append({"id": v["id"], "reason": f"assessor marked '{verdict.verdict}': {verdict.summary}"})
         eligible = assessed_ok
 
     return eligible, skipped
@@ -195,6 +205,30 @@ def _find_matching_path_hint(root: Path, missing_rel: str) -> Optional[str]:
     return ", ".join(matches[:3]) if matches else None
 
 
+def _replace_once_with_rstrip_fallback(text: str, search: str, replace: str) -> Tuple[Optional[str], int]:
+    """Replace a unique exact match, falling back to a unique line-rstrip match when exact count is zero."""
+    exact_count = text.count(search)
+    if exact_count == 1:
+        return text.replace(search, replace, 1), 1
+    if exact_count > 1:
+        return None, exact_count
+
+    if search.strip():
+        text_lines = text.splitlines(keepends=True)
+        search_lines = [ln.rstrip() for ln in search.splitlines()]
+        n = len(search_lines)
+        if n > 0 and len(text_lines) >= n:
+            norm_lines = [ln.rstrip("\r\n").rstrip() for ln in text_lines]
+            matches = [i for i in range(len(text_lines) - n + 1) if norm_lines[i : i + n] == search_lines]
+            if len(matches) == 1:
+                start = matches[0]
+                end = start + n
+                tail_nl = "\n" if text_lines[end - 1].endswith("\n") and not replace.endswith("\n") and replace != "" else ""
+                updated = "".join(text_lines[:start]) + replace + tail_nl + "".join(text_lines[end:])
+                return updated, 1
+    return None, 0
+
+
 def apply_patches(root: Path, patches: List[FilePatch]) -> Tuple[Dict[str, Tuple[Optional[str], str]], List[str]]:
     """Apply exact search/replace edits or file creations inside `root`."""
     changes: Dict[str, Tuple[Optional[str], str]] = {}
@@ -223,12 +257,12 @@ def apply_patches(root: Path, patches: List[FilePatch]) -> Tuple[Dict[str, Tuple
             after = original
             failed = False
             for edit in patch.edits:
-                count = after.count(edit.search)
-                if count != 1:
+                updated, count = _replace_once_with_rstrip_fallback(after, edit.search, edit.replace)
+                if updated is None:
                     errors.append(f"{rel}: search block matched {count} times (must match once): {edit.search[:60]!r}")
                     failed = True
                     break
-                after = after.replace(edit.search, edit.replace, 1)
+                after = updated
             if failed:
                 continue
 
@@ -260,8 +294,9 @@ def build_diff_previews(codebase_root: Path, patches: List[FilePatch]) -> List[F
         else:
             text = state["after"]
             for edit in patch.edits:
-                if text.count(edit.search) == 1:
-                    text = text.replace(edit.search, edit.replace, 1)
+                updated, _ = _replace_once_with_rstrip_fallback(text, edit.search, edit.replace)
+                if updated is not None:
+                    text = updated
             state["after"] = text
         if patch.rationale and patch.rationale not in state["summary"]:
             state["summary"] = f"{state['summary']}; {patch.rationale}".strip("; ")

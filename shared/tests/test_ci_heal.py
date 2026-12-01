@@ -28,6 +28,7 @@ from conformance.healing.schemas import (  # noqa: E402
     SearchReplace,
 )
 from shared.cli.approval_gate import (  # noqa: E402
+    register_discord_slash_commands,
     run_remote_approval_gate,
     send_discord_notification,
     send_ntfy_notification,
@@ -69,6 +70,7 @@ def _load_ci_approval_router():
                 self.status_code = status_code
 
         fastapi_stub.APIRouter = _DummyRouter
+        fastapi_stub.BackgroundTasks = object
         fastapi_stub.Header = lambda default=None, **kw: default
         fastapi_stub.HTTPException = _DummyHTTPException
         fastapi_stub.Query = lambda default=None, **kw: default
@@ -380,6 +382,250 @@ class TestCiApprovalRouter(unittest.TestCase):
         )
         self.assertEqual(dup["type"], 4)
         self.assertIn("already decided", dup["data"]["content"])
+
+    def test_discord_slash_commands_ask_and_audit(self):
+        ctx_txt, matched = self.router._search_codebase_context("how does conformance extraction work", root=ROOT)
+        self.assertTrue(matched)
+        self.assertIn("conformance/extraction.py", matched)
+        self.assertIn("CODEBASE_MAP.md", ctx_txt)
+
+        scheduled = []
+
+        def fake_bg(fn, *args):
+            scheduled.append((fn, args))
+
+        ask_ack = self.router.process_discord_interaction(
+            {
+                "type": 2,
+                "application_id": "app1",
+                "token": "tok1",
+                "member": {"user": {"id": "111", "username": "zelvis"}},
+                "data": {"name": "ask", "options": [{"name": "question", "value": "Where is conformance extraction?"}]},
+            },
+            allowed_user_ids={"111"},
+            background_runner=fake_bg,
+        )
+        self.assertEqual(ask_ack, {"type": 5})
+        self.assertEqual(len(scheduled), 1)
+
+        with patch.object(self.router, "_post_discord_followup") as mock_patch, patch.dict(os.environ, {"GROQ_API_KEY": "", "GROQ_API_KEY_2": ""}):
+            fn, args = scheduled[0]
+            fn(*args)
+            mock_patch.assert_called_once()
+            self.assertIn("conformance/extraction.py", mock_patch.call_args[0][2])
+
+        scheduled.clear()
+        audit_ack = self.router.process_discord_interaction(
+            {
+                "type": 2,
+                "application_id": "app1",
+                "token": "tok2",
+                "user": {"id": "111", "username": "zelvis"},
+                "data": {"name": "audit", "options": [{"name": "project", "value": "ecommerce_platform"}]},
+            },
+            allowed_user_ids={"111"},
+            background_runner=fake_bg,
+        )
+        self.assertEqual(audit_ack, {"type": 5})
+        self.assertEqual(len(scheduled), 1)
+        with patch.object(self.router, "_post_discord_followup") as mock_audit_patch:
+            fn, args = scheduled[0]
+            fn(*args)
+            mock_audit_patch.assert_called_once()
+            self.assertIn("ecommerce_platform", mock_audit_patch.call_args[0][2])
+            comps = mock_audit_patch.call_args[1].get("components") or []
+            self.assertEqual(comps[0]["components"][0]["custom_id"], "direct_heal:ecommerce_platform:clean_architecture")
+
+        scheduled.clear()
+        heal_ack = self.router.process_discord_interaction(
+            {
+                "type": 3,
+                "application_id": "app1",
+                "token": "tok3",
+                "user": {"id": "111", "username": "zelvis"},
+                "data": {"custom_id": "direct_heal:ecommerce_platform:clean_architecture"},
+            },
+            allowed_user_ids={"111"},
+            background_runner=fake_bg,
+        )
+        self.assertEqual(heal_ack, {"type": 5})
+        self.assertEqual(len(scheduled), 1)
+
+    def test_register_discord_slash_commands_helper(self):
+        captured = {}
+
+        def fake_http(url, method, body, headers, timeout):
+            captured["url"] = url
+            captured["method"] = method
+            captured["commands"] = json.loads(body.decode("utf-8"))
+            return 200, json.dumps([{"name": "ask"}, {"name": "audit"}]).encode("utf-8")
+
+        st, res = register_discord_slash_commands("bot-tok", "1577068730070995125", guild_id="1193216096594043010", http_fn=fake_http)
+        self.assertEqual(st, 200)
+        self.assertEqual(captured["method"], "PUT")
+        self.assertIn("/guilds/1193216096594043010/commands", captured["url"])
+        self.assertEqual([c["name"] for c in captured["commands"]], ["ask", "audit", "change"])
+        self.assertEqual(len(res["commands"]), 2)
+
+    def test_audit_pass_gate_and_discord_change_lifecycle(self):
+        from shared.cli.approval_gate import send_discord_bot_interactive
+
+        # 1. audit-pass stage builds Discord buttons cleanly and accepts approve_pass
+        posted = []
+
+        def fake_discord_http(url, method, body, headers, timeout):
+            posted.append(json.loads(body.decode("utf-8")))
+            return 200, b'{"id": "m1"}'
+
+        ok = send_discord_bot_interactive(
+            bot_token="bot-tok",
+            channel_id="chan-1",
+            stage="audit-pass",
+            gate_id="pass123",
+            view_url="https://api.example/view",
+            summary={"score": 100.0, "violations_count": 0},
+            http_fn=fake_discord_http,
+        )
+        self.assertTrue(ok)
+        self.assertEqual(posted[0]["components"][0]["components"][0]["custom_id"], "pass123:approve_pass")
+        self.assertEqual(posted[0]["components"][0]["components"][1]["custom_id"], "pass123:skip_fail")
+
+        pass_req = self.router.CreateGateRequest(
+            stage="audit-pass",
+            build_id="88",
+            target=".",
+            summary={"score": 100.0, "violations_count": 0},
+        )
+        pass_created = self.router.create_gate_record(pass_req, base_url="https://archon-api.example")
+        st_p, dec_p = self.router.decide_gate_record(
+            pass_created["gate_id"], pass_created["action_token"], "approve_pass", actor="discord:zelvis"
+        )
+        self.assertEqual(st_p, 200)
+        self.assertEqual(dec_p["decision"], "approve_pass")
+
+        # 2. Discord /change generates verified diff without mutating repo, then applies only after accept_apply
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            app_dir = tmp_root / "app"
+            app_dir.mkdir(parents=True)
+            target_file = app_dir / "greeter.py"
+            target_file.write_text("def greet():\n    return 'hi'\n", encoding="utf-8")
+
+            def fake_llm(_sys_p: str, _usr_p: str):
+                return {
+                    "patches": [
+                        {
+                            "path": "app/greeter.py",
+                            "operation": "modify",
+                            "edits": [
+                                {
+                                    "search": "def greet():\n    return 'hi'",
+                                    "replace": "def greet():\n    \"\"\"Return greeting.\"\"\"\n    return 'hi'",
+                                }
+                            ],
+                            "rationale": "Add docstring per prompt",
+                        }
+                    ]
+                }
+
+            gen = self.router.generate_prompted_code_change(
+                "Add docstring to greet()",
+                project="archon",
+                file_path="app/greeter.py",
+                root=tmp_root,
+                llm_fn=fake_llm,
+            )
+            self.assertTrue(gen["ok"])
+            self.assertIn("+    \"\"\"Return greeting.\"\"\"", gen["diff_text"])
+            # Must NOT mutate disk before approval
+            self.assertNotIn("Return greeting", target_file.read_text(encoding="utf-8"))
+
+            created = self.router.create_and_post_change_gate(
+                gen,
+                prompt="Add docstring to greet()",
+                base_api_url="https://archon-api.example",
+                use_local_store=True,
+            )
+            st_c, _dec_c = self.router.decide_gate_record(
+                created["gate_id"], None, "accept_apply", actor="discord:zelvis", bypass_token=True
+            )
+            self.assertEqual(st_c, 200)
+            claimed = self.router.claim_workspace_task(kinds=["apply_gate_patches"])
+            self.assertIsNotNone(claimed)
+            applied = self.router.apply_prompted_code_change(
+                patches_data=claimed["payload"]["patches"],
+                project=claimed["payload"]["project"],
+                action=claimed["payload"]["action"],
+                gate_id=claimed["payload"]["gate_id"],
+                root=tmp_root,
+            )
+            self.assertEqual(applied["status"], "applied")
+            self.assertIn("Return greeting", target_file.read_text(encoding="utf-8"))
+
+            # Security check: .env and traversal blocked
+            with self.assertRaises(ValueError):
+                self.router.apply_prompted_code_change(
+                    [{"path": ".env", "operation": "create", "content": "SECRET=1"}],
+                    root=tmp_root,
+                )
+            with self.assertRaises(ValueError):
+                self.router.apply_prompted_code_change(
+                    [{"path": "../evil.py", "operation": "create", "content": "x=1"}],
+                    root=tmp_root,
+                )
+
+    def test_answer_codebase_question_prefers_omnikey_and_falls_back_to_groq(self):
+        import io
+        import urllib.error
+
+        class _FakeResp:
+            def __init__(self, payload: dict):
+                self._raw = json.dumps(payload).encode("utf-8")
+
+            def read(self):
+                return self._raw
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        called_urls = []
+
+        def fake_omni_first(req, timeout=25):
+            called_urls.append(req.full_url)
+            return _FakeResp({"candidates": [{"content": {"parts": [{"text": "Answered by OmniKey"}]}}]})
+
+        with patch.object(self.router, "_search_codebase_context", return_value=("def foo(): pass", ["conformance/extraction.py"])), \
+             patch("conformance.classifier_agent.load_omnikey_config", return_value=("omnikey-test", "https://omnikey.example/v1beta", "auto", True)), \
+             patch("conformance.classifier_agent.discover_omnikey_free_models", return_value=["auto"]), \
+             patch.object(self.router, "_collect_groq_api_keys", return_value=["gsk_test"]), \
+             patch("urllib.request.urlopen", side_effect=fake_omni_first):
+            ans = self.router.answer_codebase_question("how does foo work", root=ROOT)
+
+        self.assertIn("Answered by OmniKey", ans)
+        self.assertIn("**Sources:** `conformance/extraction.py`", ans)
+        self.assertTrue(all("omnikey.example" in u for u in called_urls))
+
+        called_urls.clear()
+
+        def fake_omni_401_then_groq(req, timeout=25):
+            called_urls.append(req.full_url)
+            if "omnikey.example" in req.full_url:
+                raise urllib.error.HTTPError(req.full_url, 401, "Unauthorized", {}, io.BytesIO(b"invalid key"))
+            return _FakeResp({"choices": [{"message": {"content": "Answered by Groq fallback"}}]})
+
+        with patch.object(self.router, "_search_codebase_context", return_value=("def foo(): pass", ["conformance/extraction.py"])), \
+             patch("conformance.classifier_agent.load_omnikey_config", return_value=("omnikey-bad", "https://omnikey.example/v1beta", "auto", True)), \
+             patch("conformance.classifier_agent.discover_omnikey_free_models", return_value=["auto"]), \
+             patch.object(self.router, "_collect_groq_api_keys", return_value=["gsk_test"]), \
+             patch("urllib.request.urlopen", side_effect=fake_omni_401_then_groq):
+            ans2 = self.router.answer_codebase_question("how does foo work", root=ROOT)
+
+        self.assertIn("Answered by Groq fallback", ans2)
+        self.assertTrue(any("omnikey.example" in u for u in called_urls))
+        self.assertTrue(any("api.groq.com" in u for u in called_urls))
 
 
 class TestRemoteApprovalGateClient(unittest.TestCase):

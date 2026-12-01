@@ -29,7 +29,7 @@ pipeline {
         )
         choice(
             name: 'HEAL_PROVIDER',
-            choices: ['auto', 'groq', 'gemini', 'openai', 'nvidia', 'freellmapi'],
+            choices: ['auto', 'omnikey', 'groq', 'gemini', 'openai', 'nvidia', 'freellmapi'],
             description: 'LLM provider for self-healing'
         )
         string(
@@ -55,8 +55,10 @@ pipeline {
     }
 
     environment {
-        CI_OUT_DIR = 'archon_ci_out'
-        VENV_DIR = '.jenkins-venv'
+        REPO_DIR = '/workspace'
+        CI_OUT_DIR = '/var/jenkins_home/archon_ci_out'
+        VENV_DIR = '/var/jenkins_home/.archon-jenkins-venv'
+        ARCHON_SKIP_JENKINS_TRIGGER = '1'
         PYTHONUNBUFFERED = '1'
     }
 
@@ -66,6 +68,7 @@ pipeline {
                 script {
                     sh '''
                         set -euo pipefail
+                        cd "${REPO_DIR}"
                         mkdir -p "${CI_OUT_DIR}" "${CI_OUT_DIR}/heal"
                         REQ_HASH=$(sha256sum requirements.txt | awk '{print $1}')
                         if [ ! -x "${VENV_DIR}/bin/python" ] || [ ! -f "${VENV_DIR}/.archon_ready" ] || [ "$(cat "${VENV_DIR}/.archon_ready")" != "${REQ_HASH}" ]; then
@@ -105,6 +108,7 @@ pipeline {
                     }
                     sh """
                         set -euo pipefail
+                        cd "${REPO_DIR}"
                         "${VENV_DIR}/bin/archon" check "${params.TARGET_PATH}" -b "${params.RULESET}" -t "${params.THRESHOLD}" ${extraExcludes} -o "${CI_OUT_DIR}/audit_report.json" --no-fail
                         "${VENV_DIR}/bin/archon" check "${params.TARGET_PATH}" -b "${params.RULESET}" -t "${params.THRESHOLD}" ${extraExcludes} -o "${CI_OUT_DIR}/audit_report.md" --no-fail >/dev/null
                         "${VENV_DIR}/bin/archon" check "${params.TARGET_PATH}" -b "${params.RULESET}" -t "${params.THRESHOLD}" ${extraExcludes} -o "${CI_OUT_DIR}/audit_report.html" --no-fail >/dev/null
@@ -118,20 +122,62 @@ d = json.load(open('${CI_OUT_DIR}/audit_report.json'))
 score = float(d.get('score', 0.0))
 viols = len(d.get('violations') or [])
 passed = (viols == 0 and score >= float('${params.THRESHOLD}'))
-print(json.dumps({'score': score, 'violations': viols, 'passed': passed}))
+print(f'{score}|{viols}|{str(passed).lower()}')
 "
                         """,
                         returnStdout: true
                     ).trim()
-                    def info = readJSON text: parsed
-                    env.AUDIT_SCORE = "${info.score}"
-                    env.AUDIT_VIOLATIONS = "${info.violations}"
-                    env.AUDIT_PASSED = "${info.passed}"
+                    def parts = parsed.split('\\|', -1)
+                    env.AUDIT_SCORE = parts[0]
+                    env.AUDIT_VIOLATIONS = parts[1]
+                    env.AUDIT_PASSED = parts[2]
                     env.HEAL_DECISION = 'none'
                     env.HEAL_VIOLATION_ID = ''
                     env.HEAL_READY = 'false'
                     env.ACCEPT_DECISION = 'none'
                     echo "Audit Score: ${env.AUDIT_SCORE}% | Violations: ${env.AUDIT_VIOLATIONS} | Passed: ${env.AUDIT_PASSED}"
+                }
+            }
+        }
+
+        stage('Gate 1b: Approve Passing Audit') {
+            when {
+                expression { return env.AUDIT_PASSED == 'true' }
+            }
+            steps {
+                script {
+                    if (env.EFFECTIVE_CHANNEL == 'remote') {
+                        def timeoutSec = (params.APPROVAL_TIMEOUT_MINUTES.toInteger()) * 60
+                        def rc = sh(
+                            script: """
+                                cd "${REPO_DIR}"
+                                "${VENV_DIR}/bin/archon" ci-gate \
+                                    --stage audit-pass \
+                                    --api-url "${params.APPROVAL_API_URL}" \
+                                    --audit-json "${CI_OUT_DIR}/audit_report.json" \
+                                    --build-id "${env.BUILD_NUMBER}" \
+                                    --build-url "${env.BUILD_URL ?: ''}" \
+                                    --target "${params.TARGET_PATH}" \
+                                    --timeout ${timeoutSec} \
+                                    --decision-out "${CI_OUT_DIR}/gate1_pass_decision.json"
+                            """,
+                            returnStatus: true
+                        )
+                        if (rc != 0) {
+                            error("Audit pass gate timed out or failed before a decision was received.")
+                        }
+                        def rawPass = sh(
+                            script: "\"${VENV_DIR}/bin/python\" -c \"import json; d=json.load(open('${CI_OUT_DIR}/gate1_pass_decision.json')); print(f\\\"{d.get('action') or 'skip_fail'}|{d.get('actor') or 'reviewer'}\\\")\"",
+                            returnStdout: true
+                        ).trim()
+                        def passParts = rawPass.split('\\|', -1)
+                        if (passParts[0] == 'skip_fail') {
+                            error("Build stopped by reviewer at Gate 1b.")
+                        }
+                        echo "Passing audit approved by ${passParts.length > 1 ? passParts[1] : 'reviewer'}."
+                    } else {
+                        echo "Audit passed cleanly (${env.AUDIT_SCORE}%)."
+                    }
                 }
             }
         }
@@ -163,9 +209,13 @@ print(json.dumps({'score': score, 'violations': viols, 'passed': passed}))
                         if (rc != 0) {
                             error("Gate 1 timed out or failed before a decision was received.")
                         }
-                        def decision = readJSON file: "${CI_OUT_DIR}/gate1_decision.json"
-                        env.HEAL_DECISION = "${decision.action ?: 'skip_fail'}"
-                        env.HEAL_VIOLATION_ID = "${decision.violation_id ?: ''}"
+                        def rawDec = sh(
+                            script: "\"${VENV_DIR}/bin/python\" -c \"import json; d=json.load(open('${CI_OUT_DIR}/gate1_decision.json')); print(f\\\"{d.get('action') or 'skip_fail'}|{d.get('violation_id') or ''}\\\")\"",
+                            returnStdout: true
+                        ).trim()
+                        def decParts = rawDec.split('\\|', -1)
+                        env.HEAL_DECISION = decParts[0]
+                        env.HEAL_VIOLATION_ID = decParts.length > 1 ? decParts[1] : ''
                     } else {
                         def resp = input(
                             id: 'gate1-heal-control',
@@ -208,6 +258,7 @@ print(json.dumps({'score': score, 'violations': viols, 'passed': passed}))
                     def modelArg = params.HEAL_MODEL?.trim() ? "--model \"${params.HEAL_MODEL.trim()}\"" : ''
                     def rc = sh(
                         script: """
+                            cd "${REPO_DIR}"
                             "${VENV_DIR}/bin/archon" heal "${params.TARGET_PATH}" \
                                 -b "${params.RULESET}" \
                                 -m "${modeFlag}" \
@@ -260,8 +311,11 @@ print(json.dumps({'score': score, 'violations': viols, 'passed': passed}))
                         if (rc != 0) {
                             error("Gate 2 timed out or failed before acceptance decision.")
                         }
-                        def decision = readJSON file: "${CI_OUT_DIR}/gate2_decision.json"
-                        env.ACCEPT_DECISION = "${decision.action ?: 'reject'}"
+                        def rawAcc = sh(
+                            script: "\"${VENV_DIR}/bin/python\" -c \"import json; d=json.load(open('${CI_OUT_DIR}/gate2_decision.json')); print(d.get('action') or 'reject')\"",
+                            returnStdout: true
+                        ).trim()
+                        env.ACCEPT_DECISION = rawAcc
                     } else {
                         def summaryTxt = readFile("${CI_OUT_DIR}/heal/heal_summary.md")
                         echo summaryTxt
@@ -299,6 +353,7 @@ print(json.dumps({'score': score, 'violations': viols, 'passed': passed}))
                     }
                     sh """
                         set -euo pipefail
+                        cd "${REPO_DIR}"
                         "${VENV_DIR}/bin/archon" apply-heal "${CI_OUT_DIR}/heal/heal_report.json" --target "${params.TARGET_PATH}" --verify
                         "${VENV_DIR}/bin/archon" check "${params.TARGET_PATH}" -b "${params.RULESET}" -t "${params.THRESHOLD}" ${extraExcludes} -o "${CI_OUT_DIR}/post_heal_audit.json"
                         "${VENV_DIR}/bin/archon" check "${params.TARGET_PATH}" -b "${params.RULESET}" -t "${params.THRESHOLD}" ${extraExcludes} -o "${CI_OUT_DIR}/post_heal_audit.md" --no-fail >/dev/null
@@ -308,6 +363,7 @@ print(json.dumps({'score': score, 'violations': viols, 'passed': passed}))
                     if (env.ACCEPT_DECISION == 'accept_push') {
                         sh '''
                             set -euo pipefail
+                            cd "${REPO_DIR}"
                             BRANCH_NAME="archon/heal-build-${BUILD_NUMBER}"
                             git checkout -B "${BRANCH_NAME}"
                             git status --short
@@ -339,9 +395,15 @@ print(json.dumps({'score': score, 'violations': viols, 'passed': passed}))
             steps {
                 sh '''
                     set -euo pipefail
+                    cd "${REPO_DIR}"
                     "${VENV_DIR}/bin/python" -m pytest conformance/tests shared/tests/test_ci_heal.py -q --junitxml="${CI_OUT_DIR}/junit.xml"
                 '''
-                junit allowEmptyResults: true, testResults: "${CI_OUT_DIR}/junit.xml"
+                sh '''
+                    set -euo pipefail
+                    mkdir -p archon_ci_out
+                    cp -f "${CI_OUT_DIR}/junit.xml" archon_ci_out/junit.xml 2>/dev/null || true
+                '''
+                junit allowEmptyResults: true, testResults: 'archon_ci_out/junit.xml'
             }
         }
 
@@ -352,6 +414,7 @@ print(json.dumps({'score': score, 'violations': viols, 'passed': passed}))
             steps {
                 sh '''
                     set -euo pipefail
+                    cd "${REPO_DIR}"
                     bash copilot_ide/scripts/update_azure.sh all
                 '''
                 script {
@@ -369,7 +432,11 @@ print(json.dumps({'score': score, 'violations': viols, 'passed': passed}))
 
     post {
         always {
-            archiveArtifacts artifacts: "${CI_OUT_DIR}/**", allowEmptyArchive: true
+            sh '''
+                mkdir -p archon_ci_out
+                cp -r "${CI_OUT_DIR}/." archon_ci_out/ 2>/dev/null || true
+            '''
+            archiveArtifacts artifacts: "archon_ci_out/**", allowEmptyArchive: true
         }
     }
 }

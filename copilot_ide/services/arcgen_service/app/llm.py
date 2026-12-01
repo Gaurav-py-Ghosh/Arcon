@@ -693,6 +693,8 @@ class OllamaClient(BaseLLMClient):
 class OmniKeyClient(BaseLLMClient):
     """Unified AI Gateway client using Google Gemini v1beta protocol."""
 
+    _models_cache: Dict[str, tuple[float, List[str]]] = {}
+
     def __init__(
         self,
         api_key: Optional[str] = None,
@@ -705,6 +707,32 @@ class OmniKeyClient(BaseLLMClient):
         self.active_model = model
         if not self.api_key:
             raise ValueError("OmniKeyClient requires OMNIKEY_API_KEY.")
+
+    def _discover_extra_models(self, ttl_s: float = 300.0) -> List[str]:
+        """Discover live auto + :free models from OmniKey /models (cached 5 min)."""
+        if not self.api_key:
+            return []
+        now = time.monotonic()
+        cached = self._models_cache.get(self.base_url)
+        if cached and (now - cached[0]) < ttl_s:
+            return list(cached[1])
+        excluded = ("imagen", "flux", "embed", "whisper", "tts", "audio", "clip", "vision")
+        try:
+            url = f"{self.base_url}/models?key={self.api_key}"
+            r = requests.get(url, headers={"x-goog-api-key": self.api_key}, timeout=5)
+            if r.status_code != 200:
+                return []
+            discovered: List[str] = ["auto"]
+            for entry in r.json().get("models", []):
+                name = str(entry.get("name", "")).removeprefix("models/").strip()
+                if not name or any(tok in name.lower() for tok in excluded):
+                    continue
+                if (name == "auto" or ":free" in name.lower()) and name not in discovered:
+                    discovered.append(name)
+            self._models_cache[self.base_url] = (now, discovered)
+            return discovered
+        except Exception:
+            return []
 
     def is_available(self) -> bool:
         """Check if OmniKey gateway is reachable."""
@@ -737,7 +765,17 @@ class OmniKeyClient(BaseLLMClient):
         )
 
         last_error = None
-        for model_candidate in models_to_try:
+        discovered_added = False
+        if self.active_model == "auto":
+            for extra in self._discover_extra_models():
+                if extra not in models_to_try:
+                    models_to_try.append(extra)
+            discovered_added = True
+
+        idx = 0
+        while idx < len(models_to_try):
+            model_candidate = models_to_try[idx]
+            idx += 1
             url = f"{self.base_url}/models/{model_candidate}:generateContent?key={self.api_key}"
             headers = {
                 "x-goog-api-key": self.api_key,
@@ -781,12 +819,21 @@ class OmniKeyClient(BaseLLMClient):
                     logger.warning(f"OmniKey request error for model '{model_candidate}': {e}")
                     time.sleep(1)
 
+            def _maybe_extend() -> None:
+                nonlocal discovered_added
+                if not discovered_added and idx >= len(models_to_try):
+                    discovered_added = True
+                    for extra in self._discover_extra_models():
+                        if extra not in models_to_try:
+                            models_to_try.append(extra)
+
             if response is None or response.status_code != 200:
                 status_code = getattr(response, "status_code", "unknown")
                 text = getattr(response, "text", "no response")
                 last_error = RuntimeError(f"OmniKey API failed for '{model_candidate}' (Status {status_code}): {text[:200]}")
-                if model_candidate != models_to_try[-1]:
-                    next_model = models_to_try[models_to_try.index(model_candidate) + 1]
+                _maybe_extend()
+                if idx < len(models_to_try):
+                    next_model = models_to_try[idx]
                     print(f"\n[OmniKey Failover] Model '{model_candidate}' unavailable (Status {status_code}). Switching to '{next_model}'...")
                 continue
 
@@ -794,13 +841,15 @@ class OmniKeyClient(BaseLLMClient):
                 resp_json = response.json()
             except Exception as e:
                 last_error = RuntimeError(f"OmniKey response JSON decode failed for '{model_candidate}': {e}")
+                _maybe_extend()
                 continue
 
             candidates = resp_json.get("candidates", [])
             if not candidates:
                 last_error = RuntimeError(f"OmniKey returned no candidates for '{model_candidate}': {response.text[:200]}")
-                if model_candidate != models_to_try[-1]:
-                    next_model = models_to_try[models_to_try.index(model_candidate) + 1]
+                _maybe_extend()
+                if idx < len(models_to_try):
+                    next_model = models_to_try[idx]
                     print(f"\n[OmniKey Failover] Model '{model_candidate}' returned no candidates. Switching to '{next_model}'...")
                 continue
 
@@ -809,8 +858,9 @@ class OmniKeyClient(BaseLLMClient):
             raw_text = parts[0].get("text", "").strip() if parts else ""
             if not raw_text:
                 last_error = RuntimeError(f"OmniKey returned empty response text for '{model_candidate}' (finishReason: {finish_reason})")
-                if model_candidate != models_to_try[-1]:
-                    next_model = models_to_try[models_to_try.index(model_candidate) + 1]
+                _maybe_extend()
+                if idx < len(models_to_try):
+                    next_model = models_to_try[idx]
                     print(f"\n[OmniKey Failover] Model '{model_candidate}' returned empty response text. Switching to '{next_model}'...")
                 continue
 
@@ -825,8 +875,9 @@ class OmniKeyClient(BaseLLMClient):
             except Exception as parse_err:
                 logger.warning(f"OmniKey model '{model_candidate}' output could not be parsed: {parse_err}")
                 last_error = parse_err
-                if model_candidate != models_to_try[-1]:
-                    next_model = models_to_try[models_to_try.index(model_candidate) + 1]
+                _maybe_extend()
+                if idx < len(models_to_try):
+                    next_model = models_to_try[idx]
                     print(f"\n[OmniKey Failover] Output parsing failed on '{model_candidate}'. Switching to '{next_model}'...")
 
         raise last_error or RuntimeError("All OmniKey models failed.")

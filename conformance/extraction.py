@@ -1,5 +1,6 @@
 import ast
 import os
+import warnings
 from typing import Set, Dict, Any, Optional, List
 
 def extract_imports_from_file(filepath: str) -> Dict[str, Dict[str, Any]]:
@@ -17,7 +18,9 @@ def extract_imports_from_file(filepath: str) -> Dict[str, Dict[str, Any]]:
     lines = file_content.splitlines()
 
     try:
-        tree = ast.parse(file_content, filename=filepath)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", SyntaxWarning)
+            tree = ast.parse(file_content, filename=filepath)
     except SyntaxError:
         return imports
 
@@ -62,11 +65,11 @@ def iter_python_files(
         if rel_root == ".":
             rel_root = ""
 
-        # Prune excluded directories in-place (skip test_codebases anywhere inside a parent workspace)
+        # Prune excluded directories in-place (skip dot-dirs, caches, and test_codebases)
         dirs[:] = [
             d for d in dirs
             if d not in all_excludes
-            and not d.startswith(".venv")
+            and not d.startswith(".")
             and not d.startswith("venv-")
             and not d.endswith(".egg-info")
             and not os.path.isfile(os.path.join(root, d, "pyvenv.cfg"))

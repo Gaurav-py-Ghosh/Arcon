@@ -11,7 +11,10 @@ RUN apt-get update && apt-get install -y git curl && rm -rf /var/lib/apt/lists/*
 COPY copilot_ide/services/orchestrator_service/requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir --retries 10 --timeout 60 -r requirements.txt
 
-# Bake core conformance engine and shared schemas directly into image (serverless, no host mounts)
+# Bake core conformance engine, shared schemas, and codebase index directly into image (serverless, no host mounts)
+COPY README.md ./README.md
+COPY context/CODEBASE_MAP.md ./context/CODEBASE_MAP.md
+COPY test_codebases/ecommerce_platform/ ./test_codebases/ecommerce_platform/
 COPY conformance/ ./conformance/
 COPY shared/ ./shared/
 COPY copilot_ide/services/orchestrator_service/app/ ./app/

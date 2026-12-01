@@ -15,17 +15,22 @@ jobs:
       pipelineJob('archon-audit-heal') {
         displayName('Archon Audit & Self-Heal CI/CD')
         description('Runs Archon conformance audit, interactive self-heal approval gate, diff review gate, and optional Azure CD.')
+        parameters {
+          stringParam('TARGET_PATH', '.', 'Path to audit (use test_codebases/ecommerce_platform with clean ruleset to demo self-heal)')
+          choiceParam('RULESET', ['archon', 'clean', 'mvc', 'layered'], 'Architecture ruleset preset')
+          stringParam('THRESHOLD', '100.0', 'Minimum passing Architecture Health Score (0-100)')
+          choiceParam('APPROVAL_CHANNEL', ['auto', 'remote', 'jenkins-ui', 'none'], 'auto uses remote WhatsApp/ntfy/Discord + mobile UI if configured, else Jenkins UI input')
+          stringParam('APPROVAL_API_URL', 'https://archon-api.gentlemushroom-d7227a19.uaenorth.azurecontainerapps.io', 'Archon API URL hosting /api/ci/approvals mobile diff viewer & webhook')
+          choiceParam('HEAL_PROVIDER', ['auto', 'omnikey', 'groq', 'gemini', 'openai', 'nvidia', 'freellmapi'], 'LLM provider for self-healing')
+          stringParam('HEAL_MODEL', '', 'Optional model override for self-healing')
+          choiceParam('MAX_HEAL_ATTEMPTS', ['3', '1', '2', '4', '5'], 'Max LangGraph self-healing attempts')
+          stringParam('APPROVAL_TIMEOUT_MINUTES', '30', 'Minutes to wait for approval')
+          booleanParam('DEPLOY_TO_AZURE', false, 'Deploy updated containers to Azure Container Apps after audit passes')
+        }
         definition {
-          cpsScm {
-            scm {
-              git {
-                remote {
-                  url('file:///workspace')
-                }
-                branch('*/main')
-              }
-            }
-            scriptPath('Jenkinsfile')
+          cps {
+            script(new File('/workspace/Jenkinsfile').getText('UTF-8'))
+            sandbox(true)
           }
         }
       }

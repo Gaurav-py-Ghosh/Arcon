@@ -117,6 +117,18 @@ def send_whatsapp_interactive(
             {"type": "reply", "reply": {"id": f"{gate_id}:skip_fail", "title": "Skip & Fail"}},
             {"type": "reply", "reply": {"id": f"{gate_id}:override_pass", "title": "Override & Pass"}},
         ]
+    elif stage == "audit-pass":
+        header_txt = f"Archon Audit #{build_id or 'CI'} Passed"
+        body_txt = (
+            f"Target: {target}\n"
+            f"Health Score: {summary.get('score', 100):.1f}%\n"
+            f"Violations: {summary.get('violations_count', 0)}\n\n"
+            f"Approve build or inspect report:\n{view_url}"
+        )
+        buttons = [
+            {"type": "reply", "reply": {"id": f"{gate_id}:approve_pass", "title": "Approve Build"}},
+            {"type": "reply", "reply": {"id": f"{gate_id}:skip_fail", "title": "Reject / Stop"}},
+        ]
     else:
         header_txt = f"Archon Self-Heal #{build_id or 'CI'}"
         body_txt = (
@@ -188,6 +200,30 @@ def send_ntfy_notification(
             },
         ]
         tags = ["warning", "shield"]
+    elif stage == "audit-pass":
+        title = f"Archon Audit #{build_id or 'CI'}: Passed ({summary.get('score', 100):.1f}%)"
+        message = (
+            f"Target: {target} | Health: {summary.get('score', 100):.1f}% | "
+            f"Violations: {summary.get('violations_count', 0)}"
+        )
+        actions = [
+            {"action": "view", "label": "Open Audit View", "url": view_url, "clear": False},
+            {
+                "action": "http",
+                "label": "Approve Build",
+                "url": f"{decide_url}?token={tok_q}&action=approve_pass&actor=ntfy",
+                "method": "POST",
+                "clear": True,
+            },
+            {
+                "action": "http",
+                "label": "Reject / Stop",
+                "url": f"{decide_url}?token={tok_q}&action=skip_fail&actor=ntfy",
+                "method": "POST",
+                "clear": True,
+            },
+        ]
+        tags = ["white_check_mark", "shield"]
     else:
         title = f"Archon Self-Heal #{build_id or 'CI'} Ready"
         message = (
@@ -256,6 +292,15 @@ def _build_discord_embed(
             if len(v_list) > 8:
                 top_lines.append(f"... and {len(v_list) - 8} more")
             fields.append({"name": "Top Violations", "value": "\n".join(top_lines)[:1024], "inline": False})
+    elif stage == "audit-pass":
+        title = f"Archon Audit #{build_id or 'CI'} — Passed ({summary.get('score', 100):.1f}%) — Approve?"
+        desc = "Conformance audit passed with zero blocking violations. Approve this build or inspect the full report."
+        color = 3066993
+        fields = [
+            {"name": "Target", "value": f"`{target}`", "inline": True},
+            {"name": "Health Score", "value": f"`{summary.get('score', 100):.1f}%`", "inline": True},
+            {"name": "Violations", "value": f"`{summary.get('violations_count', 0)}`", "inline": True},
+        ]
     else:
         title = f"Archon Self-Heal #{build_id or 'CI'} — Review Diff & Accept"
         desc = "Verified sandbox patches are ready. Review the diff below and choose Accept or Reject."
@@ -355,6 +400,14 @@ def send_discord_bot_interactive(
         row2 = [
             {"type": 2, "style": 5, "label": "Pick 1 Violation / Full View", "url": view_url},
         ]
+    elif stage == "audit-pass":
+        row1 = [
+            {"type": 2, "style": 3, "label": "Approve Build", "custom_id": f"{gate_id}:approve_pass"},
+            {"type": 2, "style": 4, "label": "Reject / Stop", "custom_id": f"{gate_id}:skip_fail"},
+        ]
+        row2 = [
+            {"type": 2, "style": 5, "label": "Open Full Audit View", "url": view_url},
+        ]
     else:
         row1 = [
             {"type": 2, "style": 3, "label": "Accept & Apply", "custom_id": f"{gate_id}:accept_apply"},
@@ -379,6 +432,108 @@ def send_discord_bot_interactive(
     }
     status, _ = _post_json(transport, url, payload, headers=headers)
     return 200 <= status < 300
+
+
+def register_discord_slash_commands(
+    bot_token: str,
+    application_id: str,
+    guild_id: Optional[str] = None,
+    http_fn: Optional[HttpFn] = None,
+) -> Tuple[int, Dict[str, Any]]:
+    """Register `/ask` and `/audit` slash commands on a Discord guild or globally."""
+    transport = http_fn or default_http
+    commands = [
+        {
+            "name": "ask",
+            "description": "Ask anything about the Archon codebase",
+            "options": [
+                {
+                    "name": "question",
+                    "description": "Your question about Archon modules, architecture, or flows",
+                    "type": 3,
+                    "required": True,
+                }
+            ],
+        },
+        {
+            "name": "audit",
+            "description": "Run a live Archon architecture conformance audit",
+            "options": [
+                {
+                    "name": "project",
+                    "description": "Built-in project to audit",
+                    "type": 3,
+                    "required": False,
+                    "choices": [
+                        {"name": "Archon Core (self-check)", "value": "archon"},
+                        {"name": "Demo: ecommerce_platform", "value": "ecommerce_platform"},
+                    ],
+                },
+                {
+                    "name": "github_repo",
+                    "description": "Optional GitHub repo (owner/repo or URL) to clone & audit",
+                    "type": 3,
+                    "required": False,
+                },
+                {
+                    "name": "blueprint",
+                    "description": "Architecture ruleset to check against",
+                    "type": 3,
+                    "required": False,
+                    "choices": [
+                        {"name": "Auto", "value": "auto"},
+                        {"name": "Clean Architecture", "value": "clean"},
+                        {"name": "Archon System", "value": "archon"},
+                        {"name": "MVC", "value": "mvc"},
+                        {"name": "3-Tier Layered", "value": "layered"},
+                    ],
+                },
+            ],
+        },
+        {
+            "name": "change",
+            "description": "Prompt Archon to modify code in the codebase and send a diff for approval",
+            "options": [
+                {
+                    "name": "prompt",
+                    "description": "Describe the code change you want to make",
+                    "type": 3,
+                    "required": True,
+                },
+                {
+                    "name": "project",
+                    "description": "Target project to edit",
+                    "type": 3,
+                    "required": False,
+                    "choices": [
+                        {"name": "Archon Core", "value": "archon"},
+                        {"name": "Demo: ecommerce_platform", "value": "ecommerce_platform"},
+                    ],
+                },
+                {
+                    "name": "file_path",
+                    "description": "Optional relative file path to focus on (e.g. shared/cli/tui.py)",
+                    "type": 3,
+                    "required": False,
+                },
+            ],
+        },
+    ]
+    if guild_id:
+        url = f"https://discord.com/api/v10/applications/{application_id}/guilds/{guild_id}/commands"
+    else:
+        url = f"https://discord.com/api/v10/applications/{application_id}/commands"
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bot {bot_token}",
+        "User-Agent": "ArchonCI (https://github.com, 1.0)",
+    }
+    status, raw = transport(url, "PUT", json.dumps(commands).encode("utf-8"), headers, 20)
+    try:
+        parsed = json.loads(raw.decode("utf-8")) if raw else {}
+    except Exception:
+        parsed = {"raw": raw.decode("utf-8", errors="replace")[:300]}
+    return status, parsed if isinstance(parsed, dict) else {"commands": parsed}
 
 
 def send_status_notification(
@@ -483,7 +638,7 @@ def run_remote_approval_gate(
 
     violations: List[Dict[str, Any]] = []
     previews: List[Dict[str, Any]] = []
-    if stage == "heal-control":
+    if stage in ("heal-control", "audit-pass"):
         score, violations = _extract_audit_summary(audit_data or {})
         summary: Dict[str, Any] = {"score": score, "violations_count": len(violations)}
     else:

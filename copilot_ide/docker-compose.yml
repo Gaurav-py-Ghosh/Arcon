@@ -65,12 +65,18 @@ services:
       - "8000:8000"
     volumes:
       - .:/workspace
+      - ..:/archon_workspace
       - ../conformance:/workspace/conformance:ro
       - ../shared:/workspace/shared:ro
       - ../test_codebases:/archon_repo/test_codebases:ro
       - ./services/orchestrator_service/app:/app/app
       # Host user folders for external repo scanning. Override via HOST_USERS_DIR in .env (defaults to $HOME on Linux/macOS/WSL, C:\Users on Windows)
       - ${HOST_USERS_DIR:-${HOME:-C:\Users}}:/mnt/c/Users:ro
+    env_file:
+      - path: ../.env
+        required: false
+      - path: ./.env
+        required: false
     environment:
       - PORT=8000
       - HOST=0.0.0.0
@@ -81,6 +87,9 @@ services:
       - DEFAULT_MODEL=gemma3:4b
       - OLLAMA_MODEL=gemma3:4b
       - DEFAULT_WORKSPACE_DIR=/workspace
+      - ARCHON_HOST_REPO=/archon_workspace
+      - ARCHON_JENKINS_URL=http://host.docker.internal:8088
+      - APPROVAL_API_URL=${APPROVAL_API_URL:-https://archon-api.gentlemushroom-d7227a19.uaenorth.azurecontainerapps.io}
       - OMNIKEY_API_KEY=${OMNIKEY_API_KEY:-}
       # Conformance layer classifier: Kev-9B on the college GPU via the kev-agent's ssh tunnel, Groq fallback
       - KEV_URL=${KEV_URL:-http://kev-agent:8009}

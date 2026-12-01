@@ -8,7 +8,12 @@ from typing import Any, Dict, List, Literal, Optional
 from langchain_core.prompts import ChatPromptTemplate
 from pydantic import BaseModel, Field
 
-from conformance.classifier_agent import get_llm, load_freellmapi_config, load_ide_keys
+from conformance.classifier_agent import (
+    invoke_structured_with_json_fallback,
+    load_freellmapi_config,
+    load_ide_keys,
+    load_omnikey_config,
+)
 
 SOURCE_CHARS = 6000   # violating module, read in full up to this
 TARGET_CHARS = 2500   # imported module, enough to see what it offers
@@ -58,11 +63,14 @@ Other dependencies of {source_module}:
 
 
 def default_provider() -> Optional[str]:
-    """First configured provider across IDE Cloud Settings, FreeLLMAPI, and environment variables."""
+    """First configured provider across FreeLLMAPI, OmniKey, IDE Cloud Settings, and environment variables."""
     ide_keys = load_ide_keys()
     fl_key, _, _, _ = load_freellmapi_config()
     if fl_key:
         return "freellmapi"
+    ok_key, _, _, _ = load_omnikey_config()
+    if ok_key:
+        return "omnikey"
     for prov in ("openai", "gemini"):
         if ide_keys.get(prov):
             return prov
@@ -89,19 +97,25 @@ def assess_violation(
         for r in ruleset.get("rules", []) if r.get("type") == "allow"
     ) or "- (none)"
     api_key = (os.getenv("GROQ_API_KEY") or os.getenv("GROQ_API_KEY_2")) if model_choice == "groq" else None
-    chain = PROMPT | get_llm(model_choice, nvidia_model=nvidia_model, schema=ViolationAssessment, api_key=api_key)
-    return chain.invoke({
-        "blueprint_name": blueprint_name,
-        "layers_text": layers_text,
-        "rules_text": rules_text,
-        "source_module": violation["source_module"],
-        "target_module": violation["target_module"],
-        "source_layer": violation["source_layer"],
-        "target_layer": violation["target_layer"],
-        "reason": violation.get("reason", ""),
-        "line_number": violation.get("line_number") or "?",
-        "code_snippet": violation.get("code_snippet") or "",
-        "neighbours": "\n".join(f"- {n}" for n in neighbours) or "- (none)",
-        "source_code": source_code[:SOURCE_CHARS] or "(source not found)",
-        "target_code": target_code[:TARGET_CHARS] or "(source not found)",
-    })
+    return invoke_structured_with_json_fallback(
+        prompt=PROMPT,
+        prompt_vars={
+            "blueprint_name": blueprint_name,
+            "layers_text": layers_text,
+            "rules_text": rules_text,
+            "source_module": violation["source_module"],
+            "target_module": violation["target_module"],
+            "source_layer": violation["source_layer"],
+            "target_layer": violation["target_layer"],
+            "reason": violation.get("reason", ""),
+            "line_number": violation.get("line_number") or "?",
+            "code_snippet": violation.get("code_snippet") or "",
+            "neighbours": "\n".join(f"- {n}" for n in neighbours) or "- (none)",
+            "source_code": source_code[:SOURCE_CHARS] or "(source not found)",
+            "target_code": target_code[:TARGET_CHARS] or "(source not found)",
+        },
+        schema=ViolationAssessment,
+        model_choice=model_choice,
+        nvidia_model=nvidia_model,
+        api_key=api_key,
+    )

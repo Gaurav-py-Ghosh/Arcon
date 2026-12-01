@@ -22,12 +22,12 @@ Shared contract: `shared/schema.py` (`Layer`, `DependencyRule`, `ArchitectureRul
 | Need | Go to |
 |---|---|
 | Ruleset schema (layers, allowed deps) | `shared/schema.py` |
-| `archon` CLI (`check`, `self-check`, `generate`, `heal`, `apply-heal`, `ci-gate`) | `shared/cli/main.py` (entry `cli()`, helpers in `shared/cli/heal_ci.py`, `shared/cli/approval_gate.py`) |
+| `archon` CLI (`check`, `self-check`, `generate`, `heal`, `apply-heal`, `ci-gate`, `tui`) | `shared/cli/main.py` (entry `cli()`, helpers in `shared/cli/tui.py`, `shared/cli/heal_ci.py`, `shared/cli/approval_gate.py`) |
 | CLI usage cheat sheet | `cli_commands.txt` |
 | Preset blueprints (clean, mvc, layered, archon) | `shared/fixtures/*.json`; loaded by `conformance/studio/blueprints.py` |
 | Extract imports from Python files (AST) | `conformance/extraction.py` |
 | Build dependency graph / find cycles / `STDLIB_MODULES` | `conformance/graph.py` |
-| LLM layer classification of modules | `conformance/classifier_agent.py` (`classify_modules`, `get_llm`) |
+| LLM layer classification of modules | `conformance/classifier_agent.py` (`classify_modules`, `get_llm`, `OmniKeyChatModel`, `discover_omnikey_free_models`) |
 | Heuristic (offline) layer classification | `conformance/studio/service.py` (`heuristic_layer_classify`, `match_layer_by_patterns`) |
 | Violation check + health score + XAI explanation | `conformance/checker.py` (`check_architecture`, `ConformanceReport`, `get_xai_details`) |
 | Interactive HTML conformance report | `conformance/visualize.py` (`generate_interactive_html`) |
@@ -60,7 +60,7 @@ Shared contract: `shared/schema.py` (`Layer`, `DependencyRule`, `ArchitectureRul
 | Suggest context files for agent | `.../orchestrator_service/app/context_suggester.py` |
 | Code flow tracing ("how does X flow") | `.../orchestrator_service/app/flow_tracer.py` |
 | Conformance HTTP API in IDE | `.../orchestrator_service/app/conformance_router.py` (mounted at `/api/conformance`, wraps `conformance/studio/api.py`) |
-| CI/CD mobile approval & WhatsApp webhook | `.../orchestrator_service/app/ci_approval_router.py` (mounted at `/api/ci/approvals`) |
+| CI/CD mobile approval, Discord/WhatsApp webhook & tasks | `.../orchestrator_service/app/ci_approval_router.py` (mounted at `/api/ci/approvals`; Discord `/ask`, `/audit`, `/change`, workspace `/tasks/claim` & `/tasks/{task_id}/complete`) |
 | Hybrid search (BM25 + Chroma dense + cross-encoder rerank) | `copilot_ide/services/rag_service/app/search_engine.py` |
 | Chunk OpenAPI / Postman / Markdown | `copilot_ide/services/ingestion_service/app/chunker.py` |
 | SCIP-style code symbol extraction | `copilot_ide/services/ingestion_service/app/scip_extractor.py` (`SCIPExtractor`) |
@@ -100,6 +100,8 @@ Shared contract: `shared/schema.py` (`Layer`, `DependencyRule`, `ArchitectureRul
 |---|---|
 | `schema.py` | `Layer`, `DependencyRule`, `ArchitectureRuleset` (Pydantic contract between generation and conformance). |
 | `cli/main.py` | Click CLI. `check_command`, `self_check_command`, `generate_command`; helpers `resolve_layer_mapping`, `detect_default_provider`, `export_report` (md/html/pdf), `resolve_ruleset_path` (blueprint shortcuts `clean`, `mvc`, `archon`, `3tier`). |
+| `cli/tui.py` | Interactive arrow-key TUI (`archon` / `archon tui`), `/audit` project picker, automatic Jenkins build trigger (`auto_trigger_jenkins_after_audit`). |
+| `cli/approval_gate.py` | Discord, WhatsApp, and ntfy interactive approval cards (`heal-control`, `audit-pass`) plus Discord slash command registration (`/ask`, `/audit`, `/change`). |
 | `fixtures/*.json` | Blueprint rulesets: `archon_architecture`, `clean_architecture`, `layered_architecture`, `mvc_architecture`. |
 
 ---
@@ -112,7 +114,9 @@ Pipeline order: `extraction` -> `graph` -> `classifier_agent` (or heuristic in `
 |---|---|
 | `extraction.py` | `extract_imports_from_file`, `extract_project_dependencies` (AST walk). |
 | `graph.py` | `build_dependency_graph` (networkx), `find_cycles`, `STDLIB_MODULES`. |
-| `classifier_agent.py` | LLM maps modules to layers (`ModuleClassification`, `classify_modules`). |
+| `classifier_agent.py` | LLM maps modules to layers (`ModuleClassification`, `classify_modules`), `OmniKeyChatModel` (`v1beta` REST) + live `:free` discovery. |
+| `assessor_agent.py` | Violation eligibility assessor filter (`AssessorFilter`, OmniKey-first default provider). |
+| `healing/` | Self-healing pipeline (`agent.py`, `sandbox.py`): parallel `AssessorFilter`, `DIPPlanner`, `PatchWriter` with Groq + OmniKey failover. |
 | `checker.py` | `check_architecture` -> `ConformanceReport` of `ArchitecturalViolation`s; `get_xai_details` explanations. |
 | `visualize.py` | `generate_interactive_html` standalone report. |
 | `studio/service.py` | `ConformanceService`: full audit orchestration, heuristic classify, path normalize (Docker/Windows). |
@@ -169,6 +173,7 @@ Runs on :8004. Native: `cd copilot_ide/services/arcgen_service; .venv\Scripts\py
 |---|---|
 | `main.py` (~1460 lines) | Gateway app. Mounts `conformance_router` at `/api/conformance`. Routes: `/health`; RAG proxy `/api/database`, `/api/search`, `/api/upload`, `/api/generate`; workspace `/api/workspace/{projects,open-project,tree,all-files,file,create,delete,rename,graph,index-codebase}`; `/api/terminal/exec`; agent `/api/agent/{chat,suggest-files,apply-edit}`; GitHub `/api/github/{open-repo,file,save,fork}`; keys `/api/cloud/keys[/clear|/test]`; `/api/models`. |
 | `conformance_router.py` | `GET /status`; includes `conformance/studio/api.py` routes. |
+| `ci_approval_router.py` | Mounted at `/api/ci/approvals`; Discord `/ask`, `/audit`, `/change` interactions, approval cards, and workspace task queue (`/tasks/claim`, `/tasks/{task_id}/complete`). |
 | `context_suggester.py` | `suggest_context_files`, `extract_suggestions`. |
 | `flow_tracer.py` | `FlowTracer`, `is_flow_query`; traces call flows over the knowledge graph. |
 | `github_workspace.py` | `GitHubWorkspaceClient` (GitHub REST). |

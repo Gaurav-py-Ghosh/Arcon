@@ -325,11 +325,16 @@ def resolve_ruleset_path(rules_arg: Optional[str]) -> str:
 def cli(ctx):
     """🏛️ Archon - Architecture Generation & Continuous Conformance Governance CLI
 
-    Run `archon` on its own in a project folder to start the local runner:
-    the IDE then gets a real terminal in that folder.
+    Run `archon` on its own in a terminal to open the interactive CLI
+    (arrow-key menus, slash commands, audit/self-heal controls, and agent chat).
+    Run `archon runner` to start only the local IDE terminal runner.
     """
     if ctx.invoked_subcommand is None:
-        ctx.invoke(runner_command)
+        if sys.stdin.isatty():
+            from shared.cli.tui import launch_interactive_cli
+            launch_interactive_cli()
+        else:
+            click.echo(ctx.get_help())
 
 
 @cli.command("check")
@@ -456,6 +461,11 @@ def check_command(target: Optional[str], repo: Optional[str], rules: str, provid
     if out:
         export_report(report, rules_data, codebase_path, out)
 
+    from shared.cli.tui import auto_trigger_jenkins_after_audit
+    j_ok, j_msg = auto_trigger_jenkins_after_audit(codebase_path, rules)
+    if j_ok:
+        click.secho(f"🔔 {j_msg}", fg="cyan")
+
     # 8. Exit code
     if fail_on_violation and (len(report.violations) > 0 or report.score < threshold):
         click.secho(f"❌ Audit Failed: Found {len(report.violations)} violation(s). Exiting with code 1.\n", fg="red", bold=True)
@@ -553,12 +563,19 @@ def runner_command(port: int, ui_url: str, api_url: str, allow_origin: tuple, sh
         sys.exit(1)
 
 
+@cli.command("tui")
+def tui_command():
+    """Launch the interactive Claude Code-style Archon terminal UI."""
+    from shared.cli.tui import launch_interactive_cli
+    launch_interactive_cli()
+
+
 @cli.command("heal")
 @click.argument("target", required=False, default=".")
 @click.option("--rules", "-b", default="clean", show_default=True, help="Blueprint preset ('clean', 'archon', 'mvc', 'layered') or ruleset JSON path.")
 @click.option("--mode", "-m", type=click.Choice(["all", "single"], case_sensitive=False), default="all", show_default=True, help="Heal all eligible violations or a single violation.")
 @click.option("--violation", "-v", "violation_id", default=None, help="Target violation ID ('source_module->target_module') when --mode single.")
-@click.option("--provider", "-p", default=None, help="LLM provider (groq | gemini | openai | nvidia | freellmapi | auto).")
+@click.option("--provider", "-p", default=None, help="LLM provider (omnikey | groq | gemini | openai | nvidia | freellmapi | auto).")
 @click.option("--model", default=None, help="Optional model override for the healing agent.")
 @click.option("--max-attempts", type=int, default=3, show_default=True, help="Maximum LangGraph repair attempts (1-5).")
 @click.option("--out-dir", "-o", default="archon_heal_out", show_default=True, help="Directory to write heal_report.json, heal_diff.patch, and heal_summary.md.")
@@ -629,7 +646,7 @@ def apply_heal_command(report_json: str, target: Optional[str], only_files: tupl
 
 
 @cli.command("ci-gate")
-@click.option("--stage", type=click.Choice(["heal-control", "accept-changes", "notify"], case_sensitive=False), required=True, help="Approval gate stage or one-way notification.")
+@click.option("--stage", type=click.Choice(["heal-control", "audit-pass", "accept-changes", "notify"], case_sensitive=False), required=True, help="Approval gate stage or one-way notification.")
 @click.option("--api-url", default=lambda: os.environ.get("APPROVAL_API_URL", "https://archon-api.gentlemushroom-d7227a19.uaenorth.azurecontainerapps.io"), show_default=True, help="Archon API base URL hosting /api/ci/approvals.")
 @click.option("--audit-json", type=click.Path(exists=True, dir_okay=False, readable=True), default=None, help="Audit JSON path for heal-control stage.")
 @click.option("--heal-report", type=click.Path(exists=True, dir_okay=False, readable=True), default=None, help="Heal report JSON path for accept-changes stage.")

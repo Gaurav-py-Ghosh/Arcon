@@ -8,16 +8,32 @@ from __future__ import annotations
 import ast
 import json
 import os
+import re
 import time
 import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, TypedDict
 
+
+def _parse_retry_after_seconds(err_txt: str) -> Optional[float]:
+    """Extract server-advised retry delay in seconds from a rate-limit error string."""
+    match = re.search(r"try again in\s+(\d+(?:\.\d+)?)s", err_txt or "", re.IGNORECASE)
+    if not match:
+        return None
+    try:
+        return max(0.5, float(match.group(1)))
+    except ValueError:
+        return None
+
 from conformance.classifier_agent import (
     API_KEYS_FILE,
     DEFAULT_FREELLMAPI_URL,
+    OmniKeyChatModel,
+    discover_omnikey_free_models,
     load_ide_keys,
+    load_omnikey_config,
     normalize_freellmapi_url,
+    normalize_omnikey_url,
 )
 
 from conformance.healing.sandbox import (
@@ -83,6 +99,9 @@ def _parse_model_override(model_override: Optional[str]) -> Optional[tuple[str, 
     if low.startswith("freellmapi:"):
         sub = raw.split(":", 1)[1].strip() or "auto"
         return "freellmapi", sub
+    if low.startswith("omnikey:"):
+        sub = raw.split(":", 1)[1].strip() or "auto"
+        return "omnikey", sub
     if low.startswith("groq:"):
         sub = raw.split(":", 1)[1].strip() or "openai/gpt-oss-120b"
         return "groq", sub
@@ -112,6 +131,18 @@ def _build_candidate_model(prov: str, key: str, base_url: str = "", model_name: 
             base_url=resolved_url,
             max_retries=0,
             timeout=timeout_s,
+        )
+    if prov == "omnikey":
+        if not key:
+            return None
+        resolved_model = (model_name or "auto").strip() or "auto"
+        return f"omnikey:{resolved_model}", OmniKeyChatModel(
+            api_key=key,
+            base_url=normalize_omnikey_url(base_url),
+            model=resolved_model,
+            temperature=0.1,
+            json_mode=True,
+            timeout=30.0,
         )
     if prov == "openai":
         if not key:
@@ -147,9 +178,17 @@ def _build_candidate_model(prov: str, key: str, base_url: str = "", model_name: 
         from langchain_groq import ChatGroq
 
         resolved_model = (model_name or "openai/gpt-oss-120b").strip() or "openai/gpt-oss-120b"
-        return f"groq:{resolved_model}", ChatGroq(
-            model=resolved_model, temperature=0.1, groq_api_key=key, max_retries=0, timeout=45.0
-        )
+        groq_kwargs: Dict[str, Any] = {
+            "model": resolved_model,
+            "temperature": 0.1,
+            "groq_api_key": key,
+            "max_tokens": 4096,
+            "max_retries": 0,
+            "timeout": 45.0,
+        }
+        if "gpt-oss" in resolved_model:
+            groq_kwargs["model_kwargs"] = {"reasoning_effort": "low"}
+        return f"groq:{resolved_model}", ChatGroq(**groq_kwargs)
     if prov == "nvidia":
         if not key:
             return None
@@ -186,6 +225,7 @@ def resolve_candidate_models(
     """Return ordered (label, chat_model) candidates across picker selection, IDE Cloud Settings, env keys, and Ollama."""
     ide_keys = load_ide_keys()
     arcgen_keys = _load_arcgen_keys()
+    ok_key, ok_url, ok_model, _ = load_omnikey_config()
     req = (provider or "").strip().lower() or None
     parsed_override = _parse_model_override(model_override)
 
@@ -209,18 +249,34 @@ def resolve_candidate_models(
         if not key:
             return
         seen_models: list[str] = []
-        for m in (preferred_model, "openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"):
+        for m in (preferred_model, "openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b"):
             clean_m = (m or "").strip()
             if clean_m and clean_m not in seen_models:
                 seen_models.append(clean_m)
         for m in seen_models:
             raw_specs.append(("groq", key, "", m))
 
+    def _add_omnikey(key: str, base_url: str, preferred_model: str = "") -> None:
+        if not key:
+            return
+        seen_ok: list[str] = []
+        candidates_ok = ([preferred_model.strip()] if (preferred_model or "").strip() else []) + discover_omnikey_free_models(
+            key, base_url, max_models=2
+        )
+        for m in candidates_ok:
+            clean_m = (m or "").strip()
+            if clean_m and clean_m not in seen_ok:
+                seen_ok.append(clean_m)
+        for m in seen_ok:
+            raw_specs.append(("omnikey", key, base_url, m))
+
     if req:
         ov_model = parsed_override[1] if (parsed_override and parsed_override[0] == req) else ""
         if req == "freellmapi":
             _add_freellmapi(ide_keys.get("freellmapi", ""), fl_ide_url, ov_model or fl_ide_model)
             _add_freellmapi(fl_env_key, fl_env_url, ov_model or fl_env_model)
+        elif req == "omnikey":
+            _add_omnikey(ok_key, ok_url, ov_model or ok_model)
         elif req == "openai":
             raw_specs.append(("openai", ide_keys.get("openai") or (os.getenv("OPENAI_API_KEY") or "").strip(), "", ov_model))
         elif req == "gemini":
@@ -244,6 +300,8 @@ def resolve_candidate_models(
             if ov_prov == "freellmapi":
                 _add_freellmapi(ide_keys.get("freellmapi", ""), fl_ide_url, ov_model)
                 _add_freellmapi(fl_env_key, fl_env_url, ov_model)
+            elif ov_prov == "omnikey":
+                _add_omnikey(ok_key, ok_url, ov_model)
             elif ov_prov == "openai":
                 k = ide_keys.get("openai") or (os.getenv("OPENAI_API_KEY") or "").strip()
                 if k:
@@ -289,6 +347,8 @@ def resolve_candidate_models(
                     _add_groq(val)
                 else:
                     raw_specs.append((prov, val, "", ""))
+        # Zero-expiry OmniKey auto-router sits right behind fast Groq and ahead of local Ollama.
+        _add_omnikey(ok_key, ok_url, ok_model)
         raw_specs.append(("ollama", "ollama", "", ""))
 
     models: List[tuple[str, Any]] = []
@@ -311,8 +371,8 @@ def resolve_candidate_models(
     if not models:
         detail = f" ({'; '.join(errors)})" if errors else ""
         raise RuntimeError(
-            "No usable LLM provider for healing. Configure FreeLLMAPI / OpenAI / Gemini in IDE Cloud Settings, "
-            f"set FREELLMAPI_API_KEY / GROQ_API_KEY, or start Ollama locally{detail}."
+            "No usable LLM provider for healing. Configure OmniKey / FreeLLMAPI / OpenAI / Gemini in IDE Cloud Settings, "
+            f"set OMNIKEY_API_KEY / FREELLMAPI_API_KEY / GROQ_API_KEY, or start Ollama locally{detail}."
         )
     return models
 
@@ -352,6 +412,8 @@ def _is_provider_failure(exc: Exception) -> bool:
     ):
         return True
     msg = str(exc).lower()
+    if status_code == 400 and any(tok in msg for tok in ("tool", "function", "json")):
+        return True
     return any(
         tok in msg
         for tok in (
@@ -367,6 +429,10 @@ def _is_provider_failure(exc: Exception) -> bool:
             "error code: 410",
             "error code: 413",
             "error code: 429",
+            "tool_use_failed",
+            "tool choice is required",
+            "failed to call a function",
+            "json_validate_failed",
             "request too large",
             "end of life",
             "no longer available",
@@ -401,8 +467,11 @@ def _parse_json_to_schema(raw_text: str, schema: type):
 
 
 def _prefer_direct_json(pname: str, llm: Any) -> bool:
-    """Use single-shot JSON mode for multi-provider routers / Ollama / Groq / Gemini to avoid slow 2x tool-call hangs."""
-    return pname.startswith(("freellmapi:", "ollama:", "gemini:", "groq:")) and type(llm).__name__ in ("ChatOpenAI", "ChatGroq")
+    """Use single-shot JSON mode for multi-provider routers / Ollama / Groq / Gemini / OmniKey to avoid slow 2x tool-call hangs."""
+    return (
+        pname.startswith(("freellmapi:", "ollama:", "gemini:", "groq:", "omnikey:"))
+        or type(llm).__name__ in ("ChatOpenAI", "ChatGroq", "OmniKeyChatModel")
+    )
 
 
 def _invoke_structured_traced(
@@ -418,12 +487,42 @@ def _invoke_structured_traced(
 
     json_hint = (
         f"\n\nRespond ONLY with a valid JSON object matching this JSON schema (no prose outside JSON):\n"
-        f"{json.dumps(schema.model_json_schema(), indent=1)}"
+        f"{json.dumps(schema.model_json_schema(), separators=(',', ':'))}"
     )
     meta: Dict[str, Any] = {"mode": "json" if prefer_json else "structured"}
 
-    def _raw_json_call() -> Any:
-        raw_msg = llm.invoke([SystemMessage(content=system_prompt + json_hint), HumanMessage(content=user_prompt)])
+    def _salvage_failed_generation(exc: Exception) -> Any:
+        body_obj = getattr(exc, "body", None)
+        fg = ""
+        if isinstance(body_obj, dict):
+            err_inner = body_obj.get("error")
+            if isinstance(err_inner, dict):
+                fg = str(err_inner.get("failed_generation") or "")
+        if not fg and "failed_generation" in str(exc):
+            m = re.search(r"['\"]failed_generation['\"]\s*:\s*(['\"])([\s\S]*?)\1\s*[,}]", str(exc))
+            if m:
+                fg = m.group(2)
+        if not fg:
+            return None
+        try:
+            return _parse_json_to_schema(fg, schema)
+        except Exception:
+            return None
+
+    def _raw_json_call(extra_hint: str = "") -> Any:
+        runner = (
+            llm.bind(response_format={"type": "json_object"})
+            if type(llm).__name__ == "ChatGroq" and schema.__name__ != "PatchSet"
+            else llm
+        )
+        try:
+            raw_msg = runner.invoke([SystemMessage(content=system_prompt + json_hint), HumanMessage(content=user_prompt + extra_hint)])
+        except Exception as call_exc:
+            salvaged = _salvage_failed_generation(call_exc)
+            if salvaged is not None:
+                meta["mode"] = "json_salvage"
+                return salvaged
+            raise
         resp_meta = getattr(raw_msg, "response_metadata", None) or {}
         if isinstance(resp_meta, dict):
             routed = resp_meta.get("model_name") or resp_meta.get("model")
@@ -440,7 +539,24 @@ def _invoke_structured_traced(
         except Exception as exc:
             if _is_provider_failure(exc):
                 raise
-            # One fast fallback to tool-calling structured output if raw JSON validation failed.
+            # Never force tool_choice="required" on ChatGroq or OmniKeyChatModel; advance immediately if OmniKey returns non-JSON.
+            if type(llm).__name__ == "OmniKeyChatModel":
+                if isinstance(exc, ValueError):
+                    raise
+            if type(llm).__name__ in ("ChatGroq", "OmniKeyChatModel"):
+                if isinstance(exc, ValueError) and str(exc).endswith(": "):
+                    raise
+                meta["mode"] = "json_retry"
+                try:
+                    return _raw_json_call(
+                        "\n\nIMPORTANT: Return ONLY a single valid JSON object matching the schema. No prose."
+                    ), meta
+                except Exception as retry_exc:
+                    if _is_provider_failure(retry_exc):
+                        raise retry_exc
+                    raise ValueError(
+                        f"{type(retry_exc).__name__}: {retry_exc} | initial error: {type(exc).__name__}: {str(exc)[:220]}"
+                    ) from retry_exc
             meta["mode"] = "structured_fallback"
             structured = llm.with_structured_output(schema)
             out = structured.invoke([SystemMessage(content=system_prompt), HumanMessage(content=user_prompt)])
@@ -453,7 +569,9 @@ def _invoke_structured_traced(
         parsed = out if isinstance(out, schema) else schema.model_validate(out)
         return parsed, meta
     except Exception as exc:
-        if _is_provider_failure(exc):
+        err_l = str(exc).lower()
+        is_tool_err = any(tok in err_l for tok in ("tool_use_failed", "tool choice is required", "failed to call a function", "json_validate_failed"))
+        if _is_provider_failure(exc) and not is_tool_err:
             raise
         meta["mode"] = "json_fallback"
         return _raw_json_call(), meta
@@ -806,13 +924,44 @@ def build_healing_graph(
         candidates = _get_candidates()
         start_idx = int(llm_cache.get("idx") or 0)
         errors: List[str] = []
-        for idx in range(start_idx, len(candidates)):
+        rate_limited: List[tuple[int, float, int]] = []
+        dead_indices: set[int] = llm_cache.setdefault("dead_indices", set())
+        dead_keys: set[str] = llm_cache.setdefault("dead_keys", set())
+
+        def _candidate_key_sig(m: Any) -> str:
+            raw_k = getattr(m, "groq_api_key", None) or getattr(m, "api_key", None)
+            if raw_k is None:
+                return ""
+            if hasattr(raw_k, "get_secret_value"):
+                try:
+                    raw_k = raw_k.get_secret_value()
+                except Exception:
+                    return ""
+            return str(raw_k or "").strip()
+
+        def _is_auth_error(err_txt: str) -> bool:
+            low = err_txt.lower()
+            return any(tok in low for tok in ("401", "expired_api_key", "invalid api key", "invalid_api_key"))
+
+        def _is_permanent_candidate_error(err_txt: str) -> bool:
+            low = err_txt.lower()
+            return _is_auth_error(err_txt) or any(
+                tok in low for tok in ("404", "does not exist", "decommissioned")
+            )
+
+        def _try_candidate(idx: int) -> Any:
+            if idx in dead_indices:
+                return None
             pname, model = candidates[idx]
+            cand_key = _candidate_key_sig(model)
+            if cand_key and cand_key in dead_keys:
+                dead_indices.add(idx)
+                return None
             prefer_json = _prefer_direct_json(pname, model)
             use_compact = bool(
                 compact_usr_prompt
                 and pname.startswith("groq:")
-                and (len(sys_prompt) + len(usr_prompt)) > 15000
+                and (len(sys_prompt) + len(usr_prompt)) > 6000
                 and len(compact_usr_prompt) < len(usr_prompt)
             )
             prompt_attempts = [compact_usr_prompt] if use_compact else [usr_prompt]
@@ -859,6 +1008,14 @@ def build_healing_graph(
                 except Exception as exc:
                     dt = round(time.monotonic() - t0, 2)
                     err_txt = f"{type(exc).__name__}: {exc}"
+                    err_low = err_txt.lower()
+                    if _is_permanent_candidate_error(err_txt):
+                        dead_indices.add(idx)
+                        if cand_key and _is_auth_error(err_txt):
+                            dead_keys.add(cand_key)
+                    elif ("429" in err_txt or "rate limit" in err_low) and "exceed the enforced limit" not in err_low:
+                        parsed_wait = _parse_retry_after_seconds(err_txt)
+                        rate_limited.append((0 if parsed_wait is not None else 1, parsed_wait or 15.0, idx))
                     if _is_request_too_large(exc) and p_idx + 1 < len(prompt_attempts):
                         emit(
                             stage,
@@ -868,28 +1025,57 @@ def build_healing_graph(
                         continue
                     errors.append(f"{pname}: {err_txt}")
                     is_prov_fail = _is_provider_failure(exc)
+                    is_schema_fail = isinstance(exc, ValueError) or "non-json" in err_low or "validationerror" in err_low
+                    can_fallback = idx + 1 < len(candidates) and (is_prov_fail or is_schema_fail)
                     emit(
                         "trace",
                         f"{pname} failed after {dt:.1f}s: {err_txt[:160]}",
                         {
                             "_agent": agent_name,
-                            "_kind": "error" if not is_prov_fail else "retry",
+                            "_kind": "retry" if can_fallback else "error",
                             "provider": pname,
                             "duration_s": dt,
                             "error": err_txt[:400],
                         },
                     )
-                    if idx + 1 < len(candidates) and is_prov_fail:
+                    if can_fallback:
                         next_name = candidates[idx + 1][0]
                         emit(
                             stage,
                             f"Provider '{pname}' failed ({type(exc).__name__}); falling back to '{next_name}'...",
                             {"_agent": agent_name, "_kind": "retry", "from": pname, "to": next_name},
                         )
-                        break
+                        return None
                     if not is_prov_fail:
                         raise
-                    break
+                    return None
+            return None
+
+        for idx in range(start_idx, len(candidates)):
+            res = _try_candidate(idx)
+            if res is not None:
+                return res
+
+        for _cooldown in range(2):
+            if not rate_limited or not candidates:
+                break
+            _, best_wait, best_idx = min(rate_limited, key=lambda x: (x[0], x[1]))
+            rate_limited.clear()
+            sleep_s = min(45.0, best_wait + 1.5)
+            emit(
+                stage,
+                f"Groq rate limit hit; cooling down {sleep_s:.1f}s and retrying '{candidates[best_idx][0]}'...",
+                {"_agent": agent_name, "_kind": "retry", "sleep_s": round(sleep_s, 1)},
+            )
+            time.sleep(sleep_s)
+            res = _try_candidate(best_idx)
+            if res is not None:
+                return res
+            if best_idx != 0 and 0 not in dead_indices:
+                res = _try_candidate(0)
+                if res is not None:
+                    return res
+
         raise RuntimeError(f"All healing LLM providers failed ({'; '.join(errors)})")
 
     def gather_node(state: HealGraphState) -> Dict[str, Any]:

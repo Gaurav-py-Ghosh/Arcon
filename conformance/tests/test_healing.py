@@ -616,6 +616,192 @@ class TestHealingCore(unittest.TestCase):
             )
             self.assertTrue(ver.passed, (ver.guardrail_rejections, ver.syntax_errors, ver.new_violation_ids, ver.test_output))
 
+    def test_tool_use_failed_falls_back_to_json_without_crashing(self):
+        from conformance.healing.agent import _invoke_structured_traced, _is_provider_failure
+
+        err = RuntimeError(
+            "Error code: 400 - {'error': {'message': 'Tool choice is required, but model did not call a tool', 'code': 'tool_use_failed'}}"
+        )
+        self.assertTrue(_is_provider_failure(err))
+
+        class _FakeStructured:
+            def invoke(self, _msgs):
+                raise err
+
+        class _FakeLLM:
+            def with_structured_output(self, _schema):
+                return _FakeStructured()
+
+            def invoke(self, _msgs):
+                return type(
+                    "Resp",
+                    (),
+                    {
+                        "content": json.dumps({"ports": [], "notes": "fallback json ok"}),
+                        "response_metadata": {},
+                    },
+                )()
+
+        parsed, meta = _invoke_structured_traced(
+            _FakeLLM(),
+            "sys",
+            "usr",
+            HealingPlan,
+            prefer_json=False,
+        )
+        self.assertEqual(parsed.notes, "fallback json ok")
+        self.assertEqual(meta["mode"], "json_fallback")
+
+    def test_omnikey_discovery_and_default_candidate_priority(self):
+        import io
+        import os
+        from unittest.mock import patch
+        from conformance.classifier_agent import _OMNIKEY_MODELS_CACHE, discover_omnikey_free_models
+        from conformance.healing.agent import resolve_candidate_models
+
+        class _FakeResp:
+            def __init__(self, payload: dict):
+                self._buf = io.BytesIO(json.dumps(payload).encode("utf-8"))
+
+            def read(self):
+                return self._buf.read()
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        _OMNIKEY_MODELS_CACHE.clear()
+        models_payload = {
+            "models": [
+                {"name": "models/imagen-3.0-generate-002"},
+                {"name": "models/flux-2-klein-9b"},
+                {"name": "models/gemini-2.5-flash"},
+                {"name": "models/minimax/minimax-m2.5:free"},
+                {"name": "models/qwen/qwen3-coder:free"},
+                {"name": "models/auto"},
+            ]
+        }
+        with patch("conformance.classifier_agent.urllib.request.urlopen", return_value=_FakeResp(models_payload)):
+            discovered = discover_omnikey_free_models("omnikey-test-123", max_models=6)
+
+        self.assertEqual(discovered[0], "auto")
+        self.assertIn("qwen/qwen3-coder:free", discovered)
+        self.assertIn("minimax/minimax-m2.5:free", discovered)
+        self.assertNotIn("imagen-3.0-generate-002", discovered)
+        self.assertNotIn("flux-2-klein-9b", discovered)
+
+        _OMNIKEY_MODELS_CACHE.clear()
+        with patch("conformance.healing.agent.load_ide_keys", return_value={}), \
+             patch("conformance.healing.agent._load_arcgen_keys", return_value={}), \
+             patch(
+                 "conformance.healing.agent.load_omnikey_config",
+                 return_value=("omnikey-test-123", "https://omnikey.example/v1beta", "auto", True),
+             ), \
+             patch(
+                 "conformance.healing.agent.discover_omnikey_free_models",
+                 return_value=["auto", "qwen/qwen3-coder:free"],
+             ), \
+             patch("conformance.healing.agent._probe_ollama_model", return_value=None):
+            with patch.dict(
+                os.environ,
+                {
+                    "GROQ_API_KEY": "",
+                    "GROQ_API_KEY_2": "",
+                    "FREELLMAPI_API_KEY": "",
+                    "OPENAI_API_KEY": "",
+                    "GOOGLE_API_KEY": "",
+                    "NVIDIA_API_KEY": "",
+                },
+                clear=False,
+            ):
+                omni_prov = [name for name, _ in resolve_candidate_models(provider="omnikey")]
+                self.assertEqual(omni_prov, ["omnikey:auto", "omnikey:qwen/qwen3-coder:free"])
+                omni_only = [name for name, _ in resolve_candidate_models()]
+                self.assertEqual(omni_only, ["omnikey:auto", "omnikey:qwen/qwen3-coder:free"])
+
+            with patch.dict(
+                os.environ,
+                {
+                    "GROQ_API_KEY": "gsk_test_dummy",
+                    "GROQ_API_KEY_2": "",
+                    "FREELLMAPI_API_KEY": "",
+                    "OPENAI_API_KEY": "",
+                    "GOOGLE_API_KEY": "",
+                    "NVIDIA_API_KEY": "",
+                },
+                clear=False,
+            ):
+                cands = [name for name, _ in resolve_candidate_models()]
+                self.assertTrue(cands[0].startswith("groq:"), cands)
+                self.assertIn("omnikey:auto", cands)
+                self.assertIn("omnikey:qwen/qwen3-coder:free", cands)
+                last_groq = max(i for i, n in enumerate(cands) if n.startswith("groq:"))
+                self.assertLess(last_groq, cands.index("omnikey:auto"))
+
+                override_cands = [name for name, _ in resolve_candidate_models(model_override="omnikey:auto")]
+                self.assertEqual(override_cands[:2], ["omnikey:auto", "omnikey:qwen/qwen3-coder:free"])
+
+    def test_omnikey_chat_model_invoke_and_json_fallback(self):
+        import io
+        import urllib.error
+        from unittest.mock import patch
+        from langchain_core.messages import HumanMessage, SystemMessage
+        from conformance.classifier_agent import OmniKeyChatModel
+
+        class _FakeResp:
+            def __init__(self, payload: dict):
+                self._raw = json.dumps(payload).encode("utf-8")
+
+            def read(self):
+                return self._raw
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        llm = OmniKeyChatModel(api_key="omnikey-test-123", model="auto", json_mode=True)
+        ok_body = {
+            "candidates": [{"content": {"parts": [{"text": '{"ok": true}'}]}}],
+            "modelVersion": "omnikey-promo",
+            "_routed_via": {"model": "qwen/qwen3-coder:free"},
+            "usageMetadata": {"totalTokenCount": 42},
+        }
+        calls = []
+
+        def fake_urlopen_retry(req, timeout=60):
+            body = json.loads(req.data.decode("utf-8"))
+            calls.append(body)
+            if len(calls) == 1:
+                raise urllib.error.HTTPError(
+                    req.full_url,
+                    400,
+                    "Bad Request",
+                    {},
+                    io.BytesIO(b'{"error":"responseMimeType unsupported"}'),
+                )
+            return _FakeResp(ok_body)
+
+        with patch("conformance.classifier_agent.urllib.request.urlopen", side_effect=fake_urlopen_retry):
+            msg = llm.invoke([SystemMessage(content="sys"), HumanMessage(content="usr")])
+
+        self.assertEqual(msg.content, '{"ok": true}')
+        self.assertEqual(msg.response_metadata["model_name"], "qwen/qwen3-coder:free")
+        self.assertEqual(len(calls), 2)
+        self.assertIn("responseMimeType", calls[0]["generationConfig"])
+        self.assertNotIn("responseMimeType", calls[1]["generationConfig"])
+
+        def fake_urlopen_429(req, timeout=60):
+            raise urllib.error.HTTPError(req.full_url, 429, "Too Many Requests", {}, io.BytesIO(b"rate limited"))
+
+        with patch("conformance.classifier_agent.urllib.request.urlopen", side_effect=fake_urlopen_429):
+            with self.assertRaises(RuntimeError) as ctx:
+                llm.invoke([HumanMessage(content="hi")])
+            self.assertEqual(getattr(ctx.exception, "status_code", None), 429)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

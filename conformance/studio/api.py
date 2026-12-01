@@ -1,7 +1,13 @@
 """FastAPI Router for Archon Conformance Studio."""
 
+import http.cookiejar
+import json
 import os
 import sys
+import threading
+import urllib.error
+import urllib.parse
+import urllib.request
 from pathlib import Path
 from typing import Dict, List, Optional, Any
 from fastapi import APIRouter, HTTPException
@@ -165,6 +171,86 @@ def get_session():
     return {"status": "success", "session": session}
 
 
+def _should_auto_trigger_jenkins() -> bool:
+    if os.getenv("ARCHON_SKIP_JENKINS_TRIGGER") == "1" or os.getenv("ARCHON_AUTO_JENKINS") == "0":
+        return False
+    if any(os.getenv(v) for v in ("BUILD_NUMBER", "JENKINS_HOME", "JENKINS_URL", "PYTEST_CURRENT_TEST")):
+        return False
+    if "unittest" in sys.modules:
+        return False
+    return True
+
+
+def _auto_trigger_jenkins_async(target_path: str, blueprint_id: Optional[str]) -> None:
+    """Trigger local Jenkins pipeline asynchronously without blocking the audit HTTP response."""
+    if not _should_auto_trigger_jenkins():
+        return
+
+    bp_map = {
+        "clean_architecture": "clean",
+        "archon_architecture": "archon",
+        "mvc_architecture": "mvc",
+        "layered_architecture": "layered",
+    }
+    raw_bp = (blueprint_id or "clean").strip().lower()
+    ruleset = bp_map.get(raw_bp, raw_bp if raw_bp in ("clean", "archon", "mvc", "layered") else "clean")
+
+    p = Path(target_path or ".").resolve()
+    jenkins_target = str(p)
+    for base in (ROOT_DIR.resolve(), Path("/archon_repo"), Path("/archon_workspace")):
+        try:
+            rel = p.relative_to(base.resolve()).as_posix()
+            jenkins_target = rel or "."
+            break
+        except ValueError:
+            continue
+
+    default_url = "http://host.docker.internal:8088" if Path("/.dockerenv").exists() else "http://127.0.0.1:8088"
+    jenkins_url = (os.getenv("ARCHON_JENKINS_URL") or default_url).strip().rstrip("/")
+
+    def _fire() -> None:
+        body = urllib.parse.urlencode({
+            "TARGET_PATH": jenkins_target,
+            "RULESET": ruleset,
+            "APPROVAL_CHANNEL": "auto",
+        }).encode("utf-8")
+        headers = {"Content-Type": "application/x-www-form-urlencoded"}
+        opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+        try:
+            with opener.open(urllib.request.Request(f"{jenkins_url}/crumbIssuer/api/json", method="GET"), timeout=2.5) as cr:
+                if 200 <= int(cr.status) < 300:
+                    cd = json.loads(cr.read().decode("utf-8") or "{}")
+                    if cd.get("crumbRequestField") and cd.get("crumb"):
+                        headers[str(cd["crumbRequestField"])] = str(cd["crumb"])
+        except Exception:
+            pass
+        try:
+            with opener.open(
+                urllib.request.Request(f"{jenkins_url}/job/archon-audit-heal/buildWithParameters", data=body, headers=headers, method="POST"),
+                timeout=4.0,
+            ):
+                pass
+        except urllib.error.HTTPError as exc:
+            if exc.code == 400:
+                try:
+                    with opener.open(
+                        urllib.request.Request(
+                            f"{jenkins_url}/job/archon-audit-heal/build",
+                            data=b"",
+                            headers={k: v for k, v in headers.items() if k != "Content-Type"},
+                            method="POST",
+                        ),
+                        timeout=4.0,
+                    ):
+                        pass
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
+    threading.Thread(target=_fire, daemon=True).start()
+
+
 @router.post("/audit")
 def audit_codebase(req: AuditRequest):
     """Executes a full static dependency audit and conformance check."""
@@ -176,6 +262,7 @@ def audit_codebase(req: AuditRequest):
             include_external=req.include_external if req.include_external is not None else True,
             classifier=req.classifier or "heuristic"
         )
+        _auto_trigger_jenkins_async(req.target_path or ".", req.blueprint_id)
         return result
     except RulesetError as e:
         raise HTTPException(status_code=422, detail={"message": "The custom ruleset is not valid.", "errors": e.errors})

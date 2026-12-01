@@ -9,6 +9,9 @@ import json as json_module
 import os
 import asyncio
 import logging
+import subprocess
+import threading
+import urllib.request
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +55,135 @@ def ensure_git_safe_directory():
         subprocess.run(["git", "config", "--global", "--add", "safe.directory", "*"], check=False)
     except Exception:
         pass
+    _start_ci_workspace_worker()
+
+
+def _start_ci_workspace_worker() -> None:
+    """Poll Azure archon-api for remote Discord `/change`, patch apply, and Jenkins tasks."""
+    host_repo = Path(os.getenv("ARCHON_HOST_REPO", "/archon_workspace"))
+    if not host_repo.is_dir() or os.getenv("ARCHON_DISABLE_REMOTE_WORKER") == "1":
+        return
+
+    api_base = (
+        os.getenv("APPROVAL_API_URL")
+        or "https://archon-api.gentlemushroom-d7227a19.uaenorth.azurecontainerapps.io"
+    ).rstrip("/")
+    ci_secret = os.getenv("ARCHON_CI_SECRET", "").strip()
+    jenkins_url = os.getenv("ARCHON_JENKINS_URL", "http://host.docker.internal:8088").rstrip("/")
+    discord_bot_token = os.getenv("DISCORD_BOT_TOKEN", "").strip()
+    discord_channel_id = os.getenv("DISCORD_CHANNEL_ID", "").strip()
+
+    def _post_json(url: str, payload: dict, extra_headers: Optional[dict] = None, timeout: float = 15.0) -> dict:
+        hdrs = {"Content-Type": "application/json", "User-Agent": "ArchonWorker/1.0"}
+        if ci_secret:
+            hdrs["X-Archon-CI-Secret"] = ci_secret
+        if extra_headers:
+            hdrs.update(extra_headers)
+        req = urllib.request.Request(
+            url,
+            data=json_module.dumps(payload).encode("utf-8"),
+            headers=hdrs,
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json_module.loads(resp.read().decode("utf-8") or "{}")
+
+    def _post_discord_notice(text: str) -> None:
+        if not discord_bot_token or not discord_channel_id:
+            return
+        try:
+            _post_json(
+                f"https://discord.com/api/v10/channels/{discord_channel_id}/messages",
+                {"content": text[:1900]},
+                extra_headers={"Authorization": f"Bot {discord_bot_token}", "User-Agent": "ArchonCI (https://github.com, 1.0)"},
+                timeout=10.0,
+            )
+        except Exception:
+            pass
+
+    def _worker_loop() -> None:
+        import time as _time
+        from .ci_approval_router import (
+            _post_discord_followup,
+            apply_prompted_code_change,
+            create_and_post_change_gate,
+            generate_prompted_code_change,
+        )
+
+        while True:
+            try:
+                claimed_resp = _post_json(
+                    f"{api_base}/api/ci/approvals/tasks/claim",
+                    {"kinds": ["discord_change", "apply_gate_patches", "trigger_jenkins"]},
+                    timeout=10.0,
+                )
+                task = claimed_resp.get("task")
+                if not isinstance(task, dict):
+                    _time.sleep(2.5)
+                    continue
+
+                tid = str(task.get("task_id") or "")
+                kind = str(task.get("kind") or "")
+                payload = task.get("payload") or {}
+                result: dict = {"ok": False}
+
+                try:
+                    if kind == "discord_change":
+                        prompt_txt = str(payload.get("prompt") or "")
+                        proj = str(payload.get("project") or "archon")
+                        fpath = payload.get("file_path")
+                        aid = str(payload.get("application_id") or "")
+                        itok = str(payload.get("interaction_token") or "")
+                        gen = generate_prompted_code_change(prompt_txt, project=proj, file_path=fpath, root=host_repo)
+                        created = create_and_post_change_gate(
+                            gen,
+                            prompt=prompt_txt,
+                            base_api_url=api_base,
+                            application_id=aid,
+                            interaction_token=itok,
+                            ci_secret=ci_secret,
+                            use_local_store=False,
+                        )
+                        result = {"ok": True, "gate_id": created.get("gate_id")}
+                    elif kind == "apply_gate_patches":
+                        applied = apply_prompted_code_change(
+                            patches_data=list(payload.get("patches") or []),
+                            project=str(payload.get("project") or "archon"),
+                            action=str(payload.get("action") or "accept_apply"),
+                            gate_id=str(payload.get("gate_id") or ""),
+                            root=host_repo,
+                        )
+                        flist = ", ".join(f"`{f}`" for f in (applied.get("applied_files") or []))
+                        br_note = f" on branch `{applied['branch']}`" if applied.get("branch") else ""
+                        _post_discord_notice(f"✅ Applied {len(applied.get('applied_files') or [])} file(s) to local workspace{br_note}: {flist}")
+                        result = {"ok": True, **applied}
+                    elif kind == "trigger_jenkins":
+                        from shared.cli.tui import trigger_jenkins_build
+                        tkey = str(payload.get("project") or "archon")
+                        tpath = str(host_repo / "test_codebases" / "ecommerce_platform") if tkey == "ecommerce_platform" else str(host_repo)
+                        bp = str(payload.get("blueprint") or "clean")
+                        if bp == "auto":
+                            bp = "clean" if tkey == "ecommerce_platform" else "archon"
+                        ok_j, msg_j = trigger_jenkins_build(jenkins_url, tpath, bp)
+                        result = {"ok": bool(ok_j), "message": msg_j}
+                except Exception as exc:
+                    result = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+                    if kind == "discord_change" and payload.get("application_id") and payload.get("interaction_token"):
+                        _post_discord_followup(
+                            str(payload["application_id"]),
+                            str(payload["interaction_token"]),
+                            f"Failed to generate code change: `{type(exc).__name__}: {exc}`",
+                            title="Archon Change Error",
+                        )
+
+                try:
+                    _post_json(f"{api_base}/api/ci/approvals/tasks/{tid}/complete", {"result": result}, timeout=10.0)
+                except Exception:
+                    pass
+            except Exception:
+                _time.sleep(4.0)
+
+    threading.Thread(target=_worker_loop, daemon=True, name="archon-ci-workspace-worker").start()
 
 class QueryRequest(BaseModel):
     query: str
@@ -1339,6 +1471,7 @@ You write clean, modular, production-ready code with rigorous adherence to best 
         # Determine if the model is a cloud model or local Ollama model
         keys = load_api_keys()
         fl_key, fl_url, fl_model, _ = _get_freellmapi_config(keys)
+        ok_key, ok_url, ok_model, _ = _get_omnikey_config(keys)
         groq_key, _ = _get_groq_key(keys)
 
         cloud_provider = None
@@ -1346,6 +1479,9 @@ You write clean, modular, production-ready code with rigorous adherence to best 
         if req.model.startswith("freellmapi:"):
             cloud_provider = "freellmapi"
             cloud_model = req.model.split(":", 1)[1].strip() or fl_model
+        elif req.model.startswith("omnikey:"):
+            cloud_provider = "omnikey"
+            cloud_model = req.model.split(":", 1)[1].strip() or ok_model
         elif req.model.startswith("groq:"):
             cloud_provider = "groq"
             cloud_model = req.model.split(":", 1)[1].strip() or "openai/gpt-oss-120b"
@@ -1361,6 +1497,8 @@ You write clean, modular, production-ready code with rigorous adherence to best 
 
         if cloud_provider == "freellmapi":
             active_key = fl_key
+        elif cloud_provider == "omnikey":
+            active_key = ok_key
         elif cloud_provider == "groq":
             active_key = groq_key
         else:
@@ -1474,6 +1612,60 @@ You write clean, modular, production-ready code with rigorous adherence to best 
                         if errors:
                             yield f"data: {json_module.dumps({'error': f'Gemini API Error: {_select_gemini_error(errors)}'})}\n\n"
 
+                elif cloud_provider == "omnikey":
+                    async with httpx.AsyncClient() as client:
+                        system_content = ollama_messages[0]["content"] if ollama_messages and ollama_messages[0]["role"] == "system" else ""
+                        chat_messages = [m for m in ollama_messages if m["role"] != "system"]
+                        omni_contents = [
+                            {"role": "user" if m["role"] == "user" else "model", "parts": [{"text": m["content"]}]}
+                            for m in chat_messages
+                        ] or [{"role": "user", "parts": [{"text": "Hello"}]}]
+                        omni_payload: dict = {
+                            "contents": omni_contents,
+                            "generationConfig": {"temperature": req.temperature or 0.2},
+                        }
+                        if system_content:
+                            omni_payload["systemInstruction"] = {"parts": [{"text": system_content}]}
+
+                        omni_candidates: list[str] = []
+                        for c_m in (cloud_model, "auto", "gemini-2.5-flash"):
+                            if c_m and c_m not in omni_candidates:
+                                omni_candidates.append(c_m)
+
+                        omni_err = ""
+                        for idx, c_m in enumerate(omni_candidates):
+                            endpoint_url = f"{ok_url}/models/{c_m}:streamGenerateContent?alt=sse&key={api_key.strip()}"
+                            async with client.stream(
+                                "POST",
+                                endpoint_url,
+                                headers={"Content-Type": "application/json", "x-goog-api-key": api_key.strip()},
+                                json=omni_payload,
+                                timeout=60.0,
+                            ) as response:
+                                if response.status_code != 200:
+                                    err_body = (await response.aread()).decode("utf-8", errors="replace")
+                                    omni_err = _extract_provider_error(err_body, response.status_code)
+                                    if response.status_code in (404, 429, 500, 502, 503, 504) and idx + 1 < len(omni_candidates):
+                                        continue
+                                    break
+                                async for line in response.aiter_lines():
+                                    if line.startswith("data: "):
+                                        try:
+                                            chunk = json_module.loads(line[6:])
+                                            cand_list = chunk.get("candidates", [])
+                                            if cand_list:
+                                                parts = cand_list[0].get("content", {}).get("parts", [])
+                                                for part in parts:
+                                                    token = part.get("text", "")
+                                                    if token:
+                                                        yield f"data: {json_module.dumps({'token': token})}\n\n"
+                                        except (json_module.JSONDecodeError, IndexError):
+                                            continue
+                                yield f"data: {json_module.dumps({'done': True})}\n\n"
+                                return
+                        if omni_err:
+                            yield f"data: {json_module.dumps({'error': f'OmniKey API Error: {omni_err}'})}\n\n"
+
             except Exception as e:
                 err_msg = str(e) if str(e) else repr(e)
                 yield f"data: {json_module.dumps({'error': f'Cloud API Error ({cloud_provider}): {err_msg}'})}\n\n"
@@ -1541,7 +1733,8 @@ DEFAULT_FREELLMAPI_URL = (
     if (os.path.exists("/.dockerenv") or os.path.exists("/app"))
     else "http://127.0.0.1:31415/v1"
 )
-ALLOWED_CLOUD_PROVIDERS = ["openai", "anthropic", "gemini", "groq", "freellmapi"]
+DEFAULT_OMNIKEY_URL = "https://omnikey-ai-unified-key-manager.onrender.com/v1beta"
+ALLOWED_CLOUD_PROVIDERS = ["openai", "anthropic", "gemini", "groq", "freellmapi", "omnikey"]
 _GROQ_LIVE_MODELS: set[str] = set()
 
 
@@ -1614,6 +1807,88 @@ def _get_freellmapi_config(keys: Optional[dict] = None) -> tuple[str, str, str, 
     raw_url = str(data.get("freellmapi_base_url") or os.getenv("FREELLMAPI_BASE_URL") or "").strip()
     model = str(data.get("freellmapi_model") or os.getenv("FREELLMAPI_MODEL") or "auto").strip() or "auto"
     return api_key, _normalize_freellmapi_url(raw_url), model, from_env
+
+
+def _normalize_omnikey_url(raw: Optional[str] = None) -> str:
+    cleaned = (raw or "").strip().rstrip("/")
+    if not cleaned:
+        return DEFAULT_OMNIKEY_URL
+    parsed = urlsplit(cleaned if "://" in cleaned else f"https://{cleaned}")
+    path = parsed.path.rstrip("/") or "/v1beta"
+    return urlunsplit((parsed.scheme or "https", parsed.netloc, path, "", "")).rstrip("/")
+
+
+def _get_omnikey_config(keys: Optional[dict] = None) -> tuple[str, str, str, bool]:
+    data = keys if keys is not None else load_api_keys()
+    ide_key = str(data.get("omnikey") or "").strip()
+    arcgen_key = ""
+    if not ide_key:
+        for settings_path in (
+            Path("/workspace/services/arcgen_service/output/llm_settings.json"),
+            Path(__file__).resolve().parent.parent.parent / "arcgen_service" / "output" / "llm_settings.json",
+        ):
+            if settings_path.is_file():
+                try:
+                    arcgen_key = str(
+                        (json_module.loads(settings_path.read_text(encoding="utf-8")).get("keys") or {}).get("omnikey") or ""
+                    ).strip()
+                    if arcgen_key:
+                        break
+                except Exception:
+                    pass
+    env_key = (os.getenv("OMNIKEY_API_KEY") or os.getenv("omnikey") or "").strip()
+    api_key = ide_key or env_key or arcgen_key
+    from_env = bool(not ide_key and env_key)
+    raw_url = str(data.get("omnikey_base_url") or os.getenv("OMNIKEY_BASE_URL") or "").strip()
+    model = str(data.get("omnikey_model") or os.getenv("OMNIKEY_MODEL") or "auto").strip() or "auto"
+    return api_key, _normalize_omnikey_url(raw_url), model, from_env
+
+
+async def _fetch_omnikey_models(api_key: str, base_url: str) -> list[str]:
+    fallback = [
+        "omnikey:auto",
+        "omnikey:qwen/qwen3-coder:free",
+        "omnikey:minimax/minimax-m2.5:free",
+        "omnikey:gemini-2.5-flash",
+    ]
+    if not api_key:
+        return []
+    preferred = (
+        "qwen/qwen3-coder:free",
+        "minimax/minimax-m2.5:free",
+        "qwen/qwen3-next-80b-a3b-instruct:free",
+        "gemini-2.5-flash",
+        "gemini-3.5-flash",
+        "deepseek-ai/deepseek-v4-flash",
+    )
+    excluded = ("imagen", "flux", "embed", "whisper", "tts", "audio", "clip", "vision")
+    try:
+        async with httpx.AsyncClient(timeout=4.0) as ok_client:
+            res = await ok_client.get(
+                f"{base_url}/models?key={api_key}",
+                headers={"x-goog-api-key": api_key},
+            )
+        if res.status_code != 200:
+            return fallback
+        raw_names: list[str] = []
+        for entry in res.json().get("models", []):
+            name = str(entry.get("name", "")).removeprefix("models/").strip()
+            if name and not any(tok in name.lower() for tok in excluded) and name not in raw_names:
+                raw_names.append(name)
+        ordered = ["omnikey:auto"]
+        raw_set = set(raw_names)
+        for p in preferred:
+            if p in raw_set and f"omnikey:{p}" not in ordered:
+                ordered.append(f"omnikey:{p}")
+        for name in raw_names:
+            tag = f"omnikey:{name}"
+            if ":free" in name.lower() and tag not in ordered:
+                ordered.append(tag)
+            if len(ordered) >= 10:
+                break
+        return ordered if len(ordered) > 1 else fallback
+    except Exception:
+        return fallback
 
 
 async def _stream_openai_compatible(
@@ -1763,6 +2038,7 @@ def get_cloud_keys():
     """Returns which providers have API keys configured (without exposing key values)."""
     keys = load_api_keys()
     fl_key, fl_url, fl_model, fl_from_env = _get_freellmapi_config(keys)
+    ok_key, ok_url, ok_model, ok_from_env = _get_omnikey_config(keys)
     groq_key, groq_from_env = _get_groq_key(keys)
     providers = {
         provider: {
@@ -1782,6 +2058,13 @@ def get_cloud_keys():
         "base_url": fl_url,
         "model": fl_model,
         "source": "env" if fl_from_env else ("ide" if fl_key else ""),
+    }
+    providers["omnikey"] = {
+        "configured": bool(ok_key),
+        "masked_key": _mask_key(ok_key),
+        "base_url": ok_url,
+        "model": ok_model,
+        "source": "env" if ok_from_env else ("ide" if ok_key else ""),
     }
     return {
         "providers": providers,
@@ -1815,6 +2098,26 @@ def set_cloud_key(req: ApiKeyRequest):
         _, fl_url, fl_model, _ = _get_freellmapi_config(keys)
         return {"status": "success", "provider": req.provider, "base_url": fl_url, "model": fl_model}
 
+    if req.provider == "omnikey":
+        existing_ok, _, _, _ = _get_omnikey_config(keys)
+        if not raw_key and not existing_ok:
+            raise HTTPException(status_code=400, detail="API key is required for omnikey")
+        if raw_key:
+            keys["omnikey"] = raw_key
+        if req.base_url is not None:
+            if req.base_url.strip():
+                keys["omnikey_base_url"] = _normalize_omnikey_url(req.base_url)
+            else:
+                keys.pop("omnikey_base_url", None)
+        if req.model is not None:
+            if req.model.strip():
+                keys["omnikey_model"] = req.model.strip()
+            else:
+                keys.pop("omnikey_model", None)
+        save_api_keys(keys)
+        _, ok_url, ok_model, _ = _get_omnikey_config(keys)
+        return {"status": "success", "provider": req.provider, "base_url": ok_url, "model": ok_model}
+
     if not raw_key:
         raise HTTPException(status_code=400, detail=f"API key is required for {req.provider}")
     keys[req.provider] = raw_key
@@ -1827,6 +2130,10 @@ def clear_cloud_key(req: ApiKeyClearRequest):
     keys = load_api_keys()
     if req.provider == "freellmapi":
         for k in ("freellmapi", "freellmapi_base_url", "freellmapi_model"):
+            keys.pop(k, None)
+        save_api_keys(keys)
+    elif req.provider == "omnikey":
+        for k in ("omnikey", "omnikey_base_url", "omnikey_model"):
             keys.pop(k, None)
         save_api_keys(keys)
     elif req.provider in keys:
@@ -1902,6 +2209,14 @@ async def get_models_extended():
             if candidate not in cloud_models_available:
                 cloud_models_available.append(candidate)
 
+    ok_key, ok_url, ok_model, _ = _get_omnikey_config(keys)
+    if ok_key:
+        ok_models = await _fetch_omnikey_models(ok_key, ok_url)
+        custom_tag = f"omnikey:{ok_model}"
+        if custom_tag not in ok_models:
+            ok_models.insert(0, custom_tag)
+        cloud_models_available = ok_models + [m for m in cloud_models_available if m not in ok_models]
+
     return {"models": local_models + cloud_models_available}
 
 
@@ -1936,6 +2251,11 @@ async def test_cloud_key(req: ApiKeyTestRequest):
         api_key = (req.api_key or fl_key).strip()
         base_url = _normalize_freellmapi_url(req.base_url or fl_url)
         test_model = (req.model or fl_model or "auto").strip()
+    elif req.provider == "omnikey":
+        ok_key, ok_url, ok_model, _ = _get_omnikey_config(keys)
+        api_key = (req.api_key or ok_key).strip()
+        base_url = _normalize_omnikey_url(req.base_url or ok_url)
+        test_model = (req.model or ok_model or "auto").strip()
     elif req.provider == "groq":
         groq_key, _ = _get_groq_key(keys)
         api_key = (req.api_key or groq_key).strip()
@@ -2024,6 +2344,24 @@ async def test_cloud_key(req: ApiKeyTestRequest):
                 err_msg = _select_gemini_error(errors)
                 logger.warning(f"Gemini key test failed ({test_model}): {err_msg}")
                 return {"status": "error", "message": err_msg}
+
+            elif req.provider == "omnikey":
+                endpoint_url = f"{base_url}/models/{test_model}:generateContent?key={api_key}"
+                res = await client.post(
+                    endpoint_url,
+                    headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
+                    json={"contents": [{"role": "user", "parts": [{"text": "ping"}]}]},
+                )
+                latency = int((time.time() - start_time) * 1000)
+                if res.status_code == 200:
+                    routed_model = test_model
+                    try:
+                        routed_via = res.json().get("_routed_via") or {}
+                        routed_model = routed_via.get("model") or res.json().get("modelVersion") or test_model
+                    except Exception:
+                        pass
+                    return {"status": "ok", "latency_ms": latency, "provider": "omnikey", "model": routed_model}
+                return {"status": "error", "message": _extract_provider_error(res.text, res.status_code)}
 
             else:
                 return {"status": "error", "message": f"Unknown provider: {req.provider}"}
