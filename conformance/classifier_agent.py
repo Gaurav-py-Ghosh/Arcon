@@ -11,6 +11,8 @@ from pydantic import BaseModel, Field
 from langchain_core.prompts import ChatPromptTemplate
 from dotenv import load_dotenv
 
+from conformance.schemas import ModuleClassification
+
 load_dotenv()
 
 
@@ -364,18 +366,6 @@ class OmniKeyChatModel:
             resp_meta["token_usage"] = {"total_tokens": total_tokens}
         return AIMessage(content=text, response_metadata=resp_meta)
 
-# ── Pydantic model: the EXACT structure we force the AI to return ─────────────
-class ModuleClassification(BaseModel):
-    mapping: Dict[str, str] = Field(
-        description="Key = python module name, value = assigned architectural layer. Use 'unclassified' if unsure."
-    )
-    confidence_score: float = Field(
-        description="0.0–1.0 confidence in the overall mapping."
-    )
-    reasoning: str = Field(
-        description="Brief explanation of ambiguous or interesting classification decisions."
-    )
-
 # ── LLM factory: one function, swap model with a string ──────────────────────
 def get_llm(model_choice: str, nvidia_model: str = None, schema: type = ModuleClassification, api_key: str = None):
     """
@@ -647,8 +637,24 @@ def classify_modules_with_ruleset(
 ) -> ModuleClassification:
     """classify_modules for a ruleset already loaded (e.g. a Conformance Studio blueprint)."""
     if model_choice.startswith("kev"):
-        from conformance.kev_classifier import classify_with_kev
-        return classify_with_kev(modules, ruleset, root_dir, mode=model_choice.split("-", 1)[-1])
+        from conformance.kev_classifier import KevUnavailableError, classify_with_kev
+
+        def _groq_fallback(target_modules: List[str], target_ruleset: dict, why: str) -> ModuleClassification:
+            key = os.getenv("GROQ_API_KEY_2") or os.getenv("GROQ_API_KEY")
+            res = classify_modules_with_ruleset(target_modules, target_ruleset, "groq", api_key=key)
+            res.reasoning = f"[groq fallback: {why}] {res.reasoning}"
+            return res
+
+        try:
+            return classify_with_kev(
+                modules,
+                ruleset,
+                root_dir,
+                mode=model_choice.split("-", 1)[-1],
+                fallback_fn=_groq_fallback,
+            )
+        except KevUnavailableError as exc:
+            return _groq_fallback(modules, ruleset, str(exc))
 
     layers_text = "\n".join(
         f"- **{l['name']}**: {l['description']}"

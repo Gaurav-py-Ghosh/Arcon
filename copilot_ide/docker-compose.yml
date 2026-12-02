@@ -66,8 +66,8 @@ services:
     volumes:
       - .:/workspace
       - ..:/archon_workspace
-      - ../conformance:/workspace/conformance:ro
-      - ../shared:/workspace/shared:ro
+      - ../conformance:/app/conformance:ro
+      - ../cli:/app/cli:ro
       - ../test_codebases:/archon_repo/test_codebases:ro
       - ./services/orchestrator_service/app:/app/app
       # Host user folders for external repo scanning. Override via HOST_USERS_DIR in .env (defaults to $HOME on Linux/macOS/WSL, C:\Users on Windows)
@@ -175,13 +175,15 @@ services:
     networks:
       - apicopilot-net
 
-  # 5b. Evaluation Microservice
+  # 5b. Evaluation Microservice (start with: docker compose --profile eval up -d)
   evaluation-service:
     build:
       context: ./services/evaluation_service
       dockerfile: Dockerfile
     container_name: apicopilot-evaluation
     restart: unless-stopped
+    profiles:
+      - eval
     ports:
       - "8003:8003"
     volumes:

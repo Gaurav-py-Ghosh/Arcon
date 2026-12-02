@@ -1,4 +1,4 @@
-import { FlowStep } from '../../components/CodeKnowledgeGraph';
+import { FlowStep } from '../../components/workspace/CodeKnowledgeGraph';
 
 
 /* -- Interactive Multi-Tab Terminal State --------------------- */

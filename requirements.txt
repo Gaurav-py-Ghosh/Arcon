@@ -1,5 +1,4 @@
 # --- AI & LangChain Ecosystem ---
-langchain~=0.3.0
 langchain-core>=0.3.85,<0.4.0
 langgraph~=0.2.0
 
@@ -7,16 +6,13 @@ langgraph~=0.2.0
 langchain-groq==0.2.4
 langchain-openai~=0.2.0
 langchain-google-genai>=2.0.0
-langchain-community~=0.3.0
 openai~=1.0
 
 # --- Data & Graphing ---
 networkx~=3.0
 pydantic~=2.0
 
-# --- Frontend & Utils ---
-streamlit~=1.38.0
-flask~=3.0
+# --- CLI & Utils ---
 click~=8.0
 rich>=13.0.0
 prompt_toolkit>=3.0.48
@@ -25,4 +21,3 @@ python-dotenv~=1.0
 # --- Testing & Reports ---
 pytest>=8.0
 reportlab>=4.0.0
-

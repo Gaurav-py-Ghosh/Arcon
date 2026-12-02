@@ -3,7 +3,7 @@ Builds the same L3 state the model was trained on (features.render): path, impor
 
     python3 ~/archon_clf/kev_classify.py <codebase dir> [--url http://127.0.0.1:8009] [--min-conf 0.8] [-o mapping.json]
 
-Layer descriptions come from ruleset.json next to this script (shared/fixtures/clean_architecture.json).
+Layer descriptions come from ruleset.json next to this script (conformance/fixtures/clean_architecture.json).
 """
 import argparse
 import ast

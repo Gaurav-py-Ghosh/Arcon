@@ -16,9 +16,14 @@ import json
 import os
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 from conformance.extraction import read_module_source
+from conformance.schemas import ModuleClassification
+
+
+class KevUnavailableError(RuntimeError):
+    """Raised when Kev-9B cannot be reached so callers can route to a fallback classifier."""
 
 MODES = ("precise", "efficient")
 INSTRUCTIONS = ("This is one Python module from a codebase that follows Clean Architecture. "
@@ -106,26 +111,22 @@ def _ask_kev(state: str, criteria: Dict[str, str]) -> Tuple[str, float]:
     return ans["choice"], float(ans.get("confidence", 0.0))
 
 
-def _groq_fallback(modules: List[str], ruleset: dict, why: str):
-    from conformance.classifier_agent import classify_modules_with_ruleset
-    key = os.getenv("GROQ_API_KEY_2") or os.getenv("GROQ_API_KEY")
-    result = classify_modules_with_ruleset(modules, ruleset, "groq", api_key=key)
-    result.reasoning = f"[groq fallback: {why}] {result.reasoning}"
-    return result
-
-
-def classify_with_kev(modules: List[str], ruleset: dict, root_dir: Optional[str], mode: str = "precise"):
-    """Returns a ModuleClassification; reasoning starts with [kev-<mode>] or [groq fallback: ...]."""
-    from conformance.classifier_agent import ModuleClassification
-
+def classify_with_kev(
+    modules: List[str],
+    ruleset: dict,
+    root_dir: Optional[str],
+    mode: str = "precise",
+    fallback_fn: Optional[Callable[[List[str], dict, str], ModuleClassification]] = None,
+) -> ModuleClassification:
+    """Returns a ModuleClassification; reasoning starts with [kev-<mode>], or delegates via fallback_fn."""
     if mode not in MODES:
         raise ValueError(f"Kev mode must be one of {MODES}, got {mode!r}")
     if not modules:
         return ModuleClassification(mapping={}, confidence_score=1.0, reasoning=f"[kev-{mode}] nothing to classify")
     if not root_dir:
-        return _groq_fallback(modules, ruleset, "no source folder given")
+        raise KevUnavailableError("no source folder given")
     if not kev_available():
-        return _groq_fallback(modules, ruleset, f"Kev server not reachable at {kev_url()}")
+        raise KevUnavailableError(f"Kev server not reachable at {kev_url()}")
 
     criteria = {l["name"]: l.get("description", l["name"]) for l in ruleset.get("layers", [])}
 
@@ -150,10 +151,13 @@ def classify_with_kev(modules: List[str], ruleset: dict, root_dir: Optional[str]
                 failed.append(module)
 
     reasoning = f"[kev-{mode}] Kev-9B on {len(mapping)} module(s), mean confidence {sum(confs) / max(len(confs), 1):.2f}."
-    if failed:   # server dropped mid-run: finish those on Groq rather than leave them unclassified
-        rest = _groq_fallback(failed, ruleset, f"Kev failed on {len(failed)} module(s)")
-        mapping.update(rest.mapping)
-        reasoning += f" {rest.reasoning}"
+    if failed:
+        if fallback_fn is not None:
+            rest = fallback_fn(failed, ruleset, f"Kev failed on {len(failed)} module(s)")
+            mapping.update(rest.mapping)
+            reasoning += f" {rest.reasoning}"
+        else:
+            raise KevUnavailableError(f"Kev failed on {len(failed)} module(s)")
     return ModuleClassification(
         mapping=mapping,
         confidence_score=round(sum(confs) / max(len(confs), 1), 3),

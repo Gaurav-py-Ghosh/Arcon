@@ -1,7 +1,7 @@
 "use client";
 import React, { useState, useMemo } from 'react';
-import { Glyph } from '../Icons';
-import { Dialog } from '../Dialog';
+import { Glyph } from '../ui/Icons';
+import { Dialog } from '../ui/Dialog';
 import { EVALUATION_DATA, QuestionEntry } from './evaluationData';
 
 interface Exercise2DatasetProps {

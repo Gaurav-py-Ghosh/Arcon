@@ -1,7 +1,7 @@
 "use client";
 import React, { useState } from 'react';
-import { Glyph } from '../Icons';
-import { Dialog } from '../Dialog';
+import { Glyph } from '../ui/Icons';
+import { Dialog } from '../ui/Dialog';
 
 interface HallucinationExplainerProps {
   children?: React.ReactNode;

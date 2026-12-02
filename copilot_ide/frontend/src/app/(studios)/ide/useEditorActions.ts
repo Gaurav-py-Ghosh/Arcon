@@ -1,13 +1,13 @@
 "use client";
 import React from 'react';
-import { detectTargetFilename } from '../../components/markdown/CodeBlock';
+import { detectTargetFilename } from '../../components/ui/markdown/CodeBlock';
 import { parseDiffBlocks, applyDiffBlocks } from '@/lib/diff';
 import { errorDetail, errorMessage } from '@/lib/api';
 import { githubFetch } from '@/lib/github';
 import type { IdeProps } from './IdeContext';
 import type { IdeStore } from './useIdeStore';
 import type { PendingEdit } from './types';
-import { useFeedback } from '../../components/Feedback';
+import { useFeedback } from '../../components/ui/Feedback';
 import { pathHits } from './violationUtils';
 
 /* -- Tabs and editor buffer: open, close, edit, save, apply agent edits, shortcuts - */

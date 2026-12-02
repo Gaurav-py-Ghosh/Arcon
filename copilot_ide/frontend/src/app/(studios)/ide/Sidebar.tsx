@@ -1,10 +1,10 @@
 "use client";
 import React, { useCallback, useMemo } from 'react';
-import { Icons, Glyph } from '../../components/Icons';
+import { Icons, Glyph } from '../../components/ui/Icons';
 import { FileTree, InlineNameInput, type InlineNameEdit, type TreeNode, type TreeProblemFlag } from './FileTree';
 import { useIde } from './IdeContext';
-import { ResizeHandle, usePanelSize } from '../../components/ResizeHandle';
-import { ErrorState, Skeleton } from '../../components/StateViews';
+import { ResizeHandle, usePanelSize } from '../../components/ui/ResizeHandle';
+import { ErrorState, Skeleton } from '../../components/ui/StateViews';
 import type { PendingHealPatch } from './types';
 import { normPath, pathHits } from './violationUtils';
 

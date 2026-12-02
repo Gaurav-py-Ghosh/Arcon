@@ -1,12 +1,12 @@
 "use client";
 import React from 'react';
-import { Icons } from '../../components/Icons';
+import { Icons } from '../../components/ui/Icons';
 import { RagPipeline } from './RagPipeline';
 import { AskContext } from './AskContext';
 import { useAskState } from './useAskState';
 import { AskDialogs } from './AskDialogs';
 import { AskResults } from './AskResults';
-import { useCommand } from '../../components/commandsContext';
+import { useCommand } from '../../components/workspace/commandsContext';
 
 /* -- Ask route: RAG over your API docs ---------------------- */
 export function AskStudio() {

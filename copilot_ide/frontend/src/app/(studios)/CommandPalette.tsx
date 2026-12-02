@@ -2,9 +2,9 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useRouter } from 'next/navigation';
 import { COMMANDS, formatKeys, matchesKeys, searchCommands, type CommandSpec } from '@/lib/commands';
-import { Dialog } from '../components/Dialog';
+import { Dialog } from '../components/ui/Dialog';
 import { useModels } from './ModelsContext';
-import { CommandsContext, type CommandHandler, type Registry } from '../components/commandsContext';
+import { CommandsContext, type CommandHandler, type Registry } from '../components/workspace/commandsContext';
 
 /* -- Command palette (Ctrl/Cmd+K, Ctrl+Shift+P) ------------------------
  * Commands are data in lib/commands.ts. Studios attach the code that runs

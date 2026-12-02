@@ -13,7 +13,7 @@ kube() { ssh -o BatchMode=yes "$HOST" "bash -lc 'module load kubernetes/BMU-Clus
 case "$1" in
   push)
     tar -C "$ROOT" -cf - --exclude=.venv --exclude=preds --exclude=__pycache__ \
-        experiments/classifier_eval shared/fixtures \
+        experiments/classifier_eval conformance/fixtures \
       | kube exec -i "$POD" -- tar -xf - -C /work ;;
   run)
     printf '%s\n' "cd /work; $2" | kube exec -i "$POD" -- bash -s ;;

@@ -1,7 +1,7 @@
 "use client";
 import { useEffect } from 'react';
 import { readLastProject, writeLastProject } from './lastProject';
-import { useFeedback } from '../../components/Feedback';
+import { useFeedback } from '../../components/ui/Feedback';
 import { errorDetail } from '@/lib/api';
 import type { IdeProps } from './IdeContext';
 import type { IdeStore } from './useIdeStore';

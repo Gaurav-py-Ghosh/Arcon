@@ -10,7 +10,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-RULESET = ROOT / "shared" / "fixtures" / "clean_architecture.json"
+RULESET = ROOT / "conformance" / "fixtures" / "clean_architecture.json"
 DATASET = HERE / "data" / "dataset.jsonl"
 LEVELS = ("L0", "L1", "L2", "L3")
 

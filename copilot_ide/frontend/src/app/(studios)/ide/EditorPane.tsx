@@ -1,6 +1,6 @@
 "use client";
 import React from 'react';
-import { Icons, Glyph } from '../../components/Icons';
+import { Icons, Glyph } from '../../components/ui/Icons';
 import { getFileIcon } from './FileTree';
 import { ARCHON_ASCII_ART } from './editorText';
 import { CodeEditor } from './CodeEditor';

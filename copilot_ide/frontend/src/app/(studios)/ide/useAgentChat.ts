@@ -1,13 +1,13 @@
 "use client";
 import { useEffect } from 'react';
-import { detectTargetFilename } from '../../components/markdown/CodeBlock';
+import { detectTargetFilename } from '../../components/ui/markdown/CodeBlock';
 import { parseDiffBlocks } from '@/lib/diff';
 import { errorDetail } from '@/lib/api';
 import type { IdeProps } from './IdeContext';
 import type { IdeStore } from './useIdeStore';
 import type { EditorApi } from './useEditorActions';
 import type { AgentMessage } from './types';
-import type { ContextFileItem } from '../../components/ContextFileChips';
+import type { ContextFileItem } from '../../components/workspace/ContextFileChips';
 import { readChat, writeChat, WELCOME_MESSAGE } from './chatHistory';
 
 let messageCount = 0;

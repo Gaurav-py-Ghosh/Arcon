@@ -13,12 +13,10 @@ dependencies = [
     "networkx>=3.0",
     "pydantic>=2.0",
     "python-dotenv>=1.0",
-    "langchain>=0.3.0",
     "langchain-core>=0.3.0",
     "langchain-groq>=0.2.0",
     "langchain-openai>=0.2.0",
     "langchain-google-genai>=2.0.0",
-    "streamlit>=1.38.0",
     "rich>=13.0.0",
     "prompt_toolkit>=3.0.48",
     "reportlab>=4.0.0",
@@ -34,7 +32,10 @@ runner = [
 ]
 
 [project.scripts]
-archon = "shared.cli.main:cli"
+archon = "cli.main:cli"
 
 [tool.setuptools]
-packages = ["shared", "shared.cli", "shared.runner", "conformance", "conformance.studio", "conformance.healing", "generation"]
+packages = ["cli", "cli.runner", "conformance", "conformance.studio", "conformance.healing"]
+
+[tool.setuptools.package-data]
+conformance = ["fixtures/*.json"]

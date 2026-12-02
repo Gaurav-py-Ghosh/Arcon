@@ -70,7 +70,7 @@ pipeline {
                         set -euo pipefail
                         cd "${REPO_DIR}"
                         mkdir -p "${CI_OUT_DIR}" "${CI_OUT_DIR}/heal"
-                        REQ_HASH=$(sha256sum requirements.txt | awk '{print $1}')
+                        REQ_HASH=$(sha256sum requirements.txt pyproject.toml | sha256sum | awk '{print $1}')
                         if [ ! -x "${VENV_DIR}/bin/python" ] || [ ! -f "${VENV_DIR}/.archon_ready" ] || [ "$(cat "${VENV_DIR}/.archon_ready")" != "${REQ_HASH}" ]; then
                             python3 -m venv "${VENV_DIR}"
                             "${VENV_DIR}/bin/pip" install --upgrade pip
@@ -104,7 +104,7 @@ pipeline {
                 script {
                     def extraExcludes = ''
                     if (params.TARGET_PATH.trim() == '.' && params.RULESET == 'archon') {
-                        extraExcludes = '-e test_codebases -e tests -e copilot_ide -e experiments -e kube-pred -e jenkins'
+                        extraExcludes = '-e test_codebases -e tests -e copilot_ide -e experiments -e kube-pred -e jenkins -e generation'
                     }
                     sh """
                         set -euo pipefail
@@ -349,7 +349,7 @@ print(f'{score}|{viols}|{str(passed).lower()}')
                 script {
                     def extraExcludes = ''
                     if (params.TARGET_PATH.trim() == '.' && params.RULESET == 'archon') {
-                        extraExcludes = '-e test_codebases -e tests -e copilot_ide -e experiments -e kube-pred -e jenkins'
+                        extraExcludes = '-e test_codebases -e tests -e copilot_ide -e experiments -e kube-pred -e jenkins -e generation'
                     }
                     sh """
                         set -euo pipefail
@@ -396,7 +396,7 @@ print(f'{score}|{viols}|{str(passed).lower()}')
                 sh '''
                     set -euo pipefail
                     cd "${REPO_DIR}"
-                    "${VENV_DIR}/bin/python" -m pytest conformance/tests shared/tests/test_ci_heal.py -q --junitxml="${CI_OUT_DIR}/junit.xml"
+                    "${VENV_DIR}/bin/python" -m pytest conformance/tests cli/tests/test_ci_heal.py -q --junitxml="${CI_OUT_DIR}/junit.xml"
                 '''
                 sh '''
                     set -euo pipefail
@@ -415,7 +415,7 @@ print(f'{score}|{viols}|{str(passed).lower()}')
                 sh '''
                     set -euo pipefail
                     cd "${REPO_DIR}"
-                    bash copilot_ide/scripts/update_azure.sh all
+                    bash copilot_ide/scripts/azure/update_azure.sh all
                 '''
                 script {
                     if (env.EFFECTIVE_CHANNEL == 'remote') {

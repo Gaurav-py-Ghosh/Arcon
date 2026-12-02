@@ -1,3 +1,4 @@
+from itertools import islice
 import networkx as nx
 from typing import Dict, Set, List, Tuple
 from conformance.extraction import extract_project_dependencies
@@ -79,17 +80,29 @@ def build_dependency_graph(dependencies: Dict[str, Set[str]]) -> nx.DiGraph:
                 
     return G
 
-def find_cycles(G: nx.DiGraph) -> List[List[str]]:
+def find_cycles(G: nx.DiGraph, max_cycles: int = 100) -> List[List[str]]:
     """
-    Uses Tarjan's algorithm (via NetworkX) to find all circular dependencies.
-    Only checks internal project nodes, not external libraries.
+    Finds circular dependencies among internal project nodes.
+    Uses O(V+E) Tarjan SCCs as a fast-path so acyclic graphs skip Johnson's algorithm,
+    and caps cycle enumeration at `max_cycles` to avoid exponential blowup on cyclic repos.
     """
-    # Build a subgraph with only internal nodes for cycle detection
     internal_nodes = [n for n, d in G.nodes(data=True) if d.get("node_type") == "internal"]
     internal_subgraph = G.subgraph(internal_nodes)
-    
+
+    cyclic_nodes: Set[str] = set()
+    for scc in nx.strongly_connected_components(internal_subgraph):
+        if len(scc) > 1:
+            cyclic_nodes.update(scc)
+        elif len(scc) == 1:
+            node = next(iter(scc))
+            if internal_subgraph.has_edge(node, node):
+                cyclic_nodes.add(node)
+
+    if not cyclic_nodes:
+        return []
+
     try:
-        return list(nx.simple_cycles(internal_subgraph))
+        return list(islice(nx.simple_cycles(internal_subgraph.subgraph(cyclic_nodes)), max_cycles))
     except nx.NetworkXNoCycle:
         return []
 

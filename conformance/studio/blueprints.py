@@ -1,7 +1,7 @@
 """Blueprint discovery, validation and storage for Archon Conformance Studio.
 
-Three sources, all checked against shared.schema.ArchitectureRuleset before they reach the checker:
-  1. built-in fixtures        shared/fixtures/*.json
+Three sources, all checked against conformance.schemas.ArchitectureRuleset before they reach the checker:
+  1. built-in fixtures        conformance/fixtures/*.json
   2. ArcGen architectures     <workspace>/architecture/*architecture*.json  (compiled, never modified)
   3. imported rulesets        <workspace>/rulesets/*.json
 """
@@ -15,12 +15,17 @@ from typing import Any, Dict, List, Optional, Tuple
 from pydantic import ValidationError
 
 from conformance.studio.arcgen_adapter import arcgen_rulesets, is_arcgen_graph
-from shared.schema import ArchitectureRuleset
+from conformance.schemas import ArchitectureRuleset
 
-_root = Path("/workspace") if Path("/workspace/shared/fixtures").exists() else Path(__file__).resolve().parent.parent.parent
-FIXTURES_DIR = _root / "shared" / "fixtures"
+_root = Path(__file__).resolve().parent.parent.parent
+FIXTURES_DIR = Path(__file__).resolve().parent.parent / "fixtures"
 # In Docker /workspace is copilot_ide itself; on the host it is a folder of the repo root.
-_workspace = _root if _root == Path("/workspace") else ((_root / "copilot_ide") if (_root / "copilot_ide" / "services").exists() else _root)
+if Path("/workspace/services").exists() or Path("/workspace/architecture").exists():
+    _workspace = Path("/workspace")
+elif (_root / "copilot_ide" / "services").exists():
+    _workspace = _root / "copilot_ide"
+else:
+    _workspace = _root
 # Where ArcGen's save-to-workspace writes (arcgen_service/app/router.py: WORKSPACE_ROOT / "architecture").
 ARCGEN_DIR = Path(os.getenv("ARCHON_ARCHITECTURE_DIR") or (_workspace / "architecture"))
 RULESETS_DIR = Path(os.getenv("ARCHON_RULESETS_DIR") or (_workspace / "rulesets"))

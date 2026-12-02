@@ -1,7 +1,7 @@
 "use client";
 import React from 'react';
-import { Dialog } from '../../components/Dialog';
-import { Icons } from '../../components/Icons';
+import { Dialog } from '../../components/ui/Dialog';
+import { Icons } from '../../components/ui/Icons';
 import { useAsk } from './AskContext';
 
 /* -- Upload preview and retrieval settings dialogs - */

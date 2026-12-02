@@ -1,13 +1,13 @@
 "use client";
 import { useState, useRef } from 'react';
-import type { KnowledgeGraphData, FlowStep } from '../../components/CodeKnowledgeGraph';
-import type { GitHubRepoInfo } from '../../components/GitHubOpenModal';
-import type { ContextFileItem, SuggestedFileItem } from '../../components/ContextFileChips';
+import type { KnowledgeGraphData, FlowStep } from '../../components/workspace/CodeKnowledgeGraph';
+import type { GitHubRepoInfo } from '../../components/workspace/GitHubOpenModal';
+import type { ContextFileItem, SuggestedFileItem } from '../../components/workspace/ContextFileChips';
 import type { TreeNode } from './FileTree';
 import type { EditorState } from '@codemirror/state';
 import type { TerminalTab, AgentMessage, PendingEdit, AgentEdit, PendingHealPatch, HealReviewActions } from './types';
 import { WELCOME_MESSAGE } from './chatHistory';
-import { useGitHubAuth } from '../../components/useRunner';
+import { useGitHubAuth } from '../../components/workspace/useRunner';
 
 export type MarkerKind = 'violation' | 'cycle';
 

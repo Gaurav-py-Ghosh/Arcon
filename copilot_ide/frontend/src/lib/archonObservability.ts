@@ -1,4 +1,4 @@
-import type { JuryEvent } from '@/app/components/JuryPanel';
+import type { JuryEvent } from '@/app/components/architect/JuryPanel';
 
 export type LiveChannel = 'PHASE_B' | 'TOOL' | 'VALIDATOR' | 'ADK_JURY' | 'TALLY' | 'ROUTER' | 'SYSTEM';
 export type StageStatus = 'idle' | 'running' | 'tool_call' | 'retrying' | 'passed' | 'done' | 'error';

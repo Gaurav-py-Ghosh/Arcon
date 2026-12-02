@@ -7,7 +7,7 @@ import { ARCGEN_API_BASE } from '@/lib/api';
 
 // Client-only: ArcGen restores its working state (and any running job) from sessionStorage on
 // first render, which the server can't see.
-const ArcGenStudio = dynamic(() => import('../../components/ArcGenStudio').then(m => m.ArcGenStudio), { ssr: false });
+const ArcGenStudio = dynamic(() => import('../../components/architect/ArcGenStudio').then(m => m.ArcGenStudio), { ssr: false });
 
 export function ArchitectStudio() {
   const router = useRouter();

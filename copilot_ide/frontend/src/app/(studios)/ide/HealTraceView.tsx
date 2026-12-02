@@ -1,6 +1,6 @@
 "use client";
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Dialog } from '../../components/Dialog';
+import { Dialog } from '../../components/ui/Dialog';
 
 export interface HealTraceEvent {
   type: string;

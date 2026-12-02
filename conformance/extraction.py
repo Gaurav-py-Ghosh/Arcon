@@ -1,19 +1,17 @@
 import ast
 import os
 import warnings
-from typing import Set, Dict, Any, Optional, List
+from typing import Set, Dict, Any, Optional, List, Tuple
 
-def extract_imports_from_file(filepath: str) -> Dict[str, Dict[str, Any]]:
-    """
-    Reads a Python file and returns a dictionary mapping imported modules
-    to their metadata (line number and actual code snippet).
-    """
-    imports = {}
+
+def _parse_python_source(filepath: str) -> Tuple[Dict[str, Dict[str, Any]], bool]:
+    """Read and AST-parse a Python file once, returning (imports, is_composition_root)."""
+    imports: Dict[str, Dict[str, Any]] = {}
     try:
         with open(filepath, "r", encoding="utf-8") as file:
             file_content = file.read()
     except Exception:
-        return imports
+        return imports, False
 
     lines = file_content.splitlines()
 
@@ -22,7 +20,7 @@ def extract_imports_from_file(filepath: str) -> Dict[str, Dict[str, Any]]:
             warnings.simplefilter("ignore", SyntaxWarning)
             tree = ast.parse(file_content, filename=filepath)
     except SyntaxError:
-        return imports
+        return imports, False
 
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -31,7 +29,7 @@ def extract_imports_from_file(filepath: str) -> Dict[str, Dict[str, Any]]:
             for alias in node.names:
                 imports[alias.name] = {
                     "line_number": lineno,
-                    "code_snippet": code_line
+                    "code_snippet": code_line,
                 }
         elif isinstance(node, ast.ImportFrom):
             if node.module:
@@ -41,9 +39,28 @@ def extract_imports_from_file(filepath: str) -> Dict[str, Dict[str, Any]]:
                 target_mod = f"{prefix}{node.module}"
                 imports[target_mod] = {
                     "line_number": lineno,
-                    "code_snippet": code_line
+                    "code_snippet": code_line,
                 }
-                
+
+    is_comp_root = False
+    if os.path.basename(filepath) == "main.py" and "__main__" in file_content:
+        non_empty = [ln for ln in lines if ln.strip() and not ln.strip().startswith("#")]
+        if len(non_empty) <= 45:
+            has_defs = any(
+                isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+                for n in tree.body
+            )
+            is_comp_root = not has_defs
+
+    return imports, is_comp_root
+
+
+def extract_imports_from_file(filepath: str) -> Dict[str, Dict[str, Any]]:
+    """
+    Reads a Python file and returns a dictionary mapping imported modules
+    to their metadata (line number and actual code snippet).
+    """
+    imports, _ = _parse_python_source(filepath)
     return imports
 
 def iter_python_files(
@@ -90,6 +107,28 @@ def iter_python_files(
             yield module_name, rel_posix, filepath
 
 
+def scan_project_ast(
+    project_root: str,
+    exclude_dirs: Optional[List[str]] = None,
+) -> Tuple[Dict[str, Dict[str, Dict[str, Any]]], Dict[str, str], Set[str]]:
+    """
+    Single-pass project AST scan returning:
+      - dependencies: { module_name: { target_module: {'line_number': int, 'code_snippet': str} } }
+      - module_to_file: { module_name: rel_posix_path }
+      - composition_roots: set of module_names that are thin startup `main.py` entrypoints
+    """
+    dependencies: Dict[str, Dict[str, Dict[str, Any]]] = {}
+    module_to_file: Dict[str, str] = {}
+    composition_roots: Set[str] = set()
+    for module_name, rel_posix, filepath in iter_python_files(project_root, exclude_dirs):
+        imports, is_comp_root = _parse_python_source(filepath)
+        dependencies[module_name] = imports
+        module_to_file[module_name] = rel_posix
+        if is_comp_root:
+            composition_roots.add(module_name)
+    return dependencies, module_to_file, composition_roots
+
+
 def extract_project_dependencies(
     project_root: str,
     exclude_dirs: Optional[List[str]] = None
@@ -99,9 +138,7 @@ def extract_project_dependencies(
     along with line numbers and code snippets.
     Returns: { source_module: { target_module: {'line_number': int, 'code_snippet': str} } }
     """
-    dependencies = {}
-    for module_name, _rel_posix, filepath in iter_python_files(project_root, exclude_dirs):
-        dependencies[module_name] = extract_imports_from_file(filepath)
+    dependencies, _, _ = scan_project_ast(project_root, exclude_dirs)
     return dependencies
 
 

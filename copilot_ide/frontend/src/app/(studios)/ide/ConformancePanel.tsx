@@ -3,7 +3,7 @@ import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import Link from 'next/link';
 import { useIde } from './IdeContext';
 import { API_BASE, errorDetail, errorMessage } from '@/lib/api';
-import { Icons, Glyph } from '../../components/Icons';
+import { Icons, Glyph } from '../../components/ui/Icons';
 import { edgeSourceFile, mapSessionMarkers, pathHits, sessionMatchesProject, type RawCycleEdge } from './violationUtils';
 import { HealJobCard, type HealPreview, type HealReport, type PreviewStatus } from './HealJobCard';
 import type { HealTraceEvent } from './HealTraceView';

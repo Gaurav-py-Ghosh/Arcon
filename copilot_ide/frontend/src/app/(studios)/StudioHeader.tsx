@@ -3,11 +3,11 @@ import React from 'react';
 import { createPortal } from 'react-dom';
 import Link, { useLinkStatus } from 'next/link';
 import { usePathname } from 'next/navigation';
-import { RouteDial } from '../components/RouteDial';
-import { Icons } from '../components/Icons';
+import { RouteDial } from '../components/ui/RouteDial';
+import { Icons } from '../components/ui/Icons';
 import { ServiceStatus } from './ServiceStatus';
 import { usePaletteShortcut } from './CommandPalette';
-import { useOpenCommandPalette } from '../components/commandsContext';
+import { useOpenCommandPalette } from '../components/workspace/commandsContext';
 
 const APP_VERSION = 'v1.0';
 

@@ -1,15 +1,15 @@
 "use client";
 
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { Glyph } from '../Icons';
+import { Glyph } from '../ui/Icons';
 import { ConformanceCanvas, hasIntroPlayed } from './ConformanceCanvas';
 import { ViolationInsight } from './ViolationInsight';
 import { GpuControl } from './GpuControl';
 import { RulesetImport } from './RulesetImport';
-import { ResizeHandle, usePanelSize } from '../ResizeHandle';
+import { ResizeHandle, usePanelSize } from '../ui/ResizeHandle';
 import { errorDetail } from '@/lib/api';
 import { replaceQuery } from '@/lib/deepLinks';
-import { useCommand } from '../commandsContext';
+import { useCommand } from '../workspace/commandsContext';
 import archonAuditSnapshot from './archonAuditSnapshot.json';
 import {
   ConformanceAuditResult,

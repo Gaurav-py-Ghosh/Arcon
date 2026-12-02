@@ -1,9 +1,9 @@
 "use client";
 import React, { useState } from 'react';
-import { Icons } from '../../components/Icons';
+import { Icons } from '../../components/ui/Icons';
 import { useIde } from './IdeContext';
-import { ResizeHandle, usePanelSize } from '../../components/ResizeHandle';
-import { useRunner } from '../../components/useRunner';
+import { ResizeHandle, usePanelSize } from '../../components/ui/ResizeHandle';
+import { useRunner } from '../../components/workspace/useRunner';
 import { refreshRunner } from '@/lib/runner';
 import { XtermView, terminalText } from './XtermView';
 

@@ -9,7 +9,7 @@ file by its layer-named directory (`vocab.py`), then **masks every layer word** 
 import lines so a model must infer the layer from the code. Split is by repo (60/20/20);
 the eval subset is ≤20 files per held-out repo. `test_codebases/ecommerce_platform` is always test.
 
-## Candidates (same layer descriptions from `shared/fixtures/clean_architecture.json`)
+## Candidates (same layer descriptions from `conformance/fixtures/clean_architecture.json`)
 | Input level | Contents |
 |---|---|
 | L0 | module path (what production sends) |

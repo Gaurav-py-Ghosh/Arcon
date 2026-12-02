@@ -5,8 +5,13 @@ import time
 from pathlib import Path
 from typing import Dict, Any, Optional
 
-ROOT_DIR = Path(__file__).resolve().parent.parent.parent
-SESSIONS_DIR = ROOT_DIR / "conformance_sessions" if ROOT_DIR.name in ("copilot_ide", "workspace") else ROOT_DIR / "copilot_ide" / "conformance_sessions"
+_pkg_root = Path(__file__).resolve().parent.parent.parent
+if Path("/workspace/services").exists():
+    SESSIONS_DIR = Path("/workspace/conformance_sessions")
+elif (_pkg_root / "copilot_ide").exists():
+    SESSIONS_DIR = _pkg_root / "copilot_ide" / "conformance_sessions"
+else:
+    SESSIONS_DIR = _pkg_root / "conformance_sessions"
 
 
 def save_session(data: Dict[str, Any]) -> str:

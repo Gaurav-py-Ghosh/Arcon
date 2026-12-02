@@ -54,10 +54,10 @@ The platform provides two primary interfaces:
 | Service Name | Port | Directory | Tech Stack | Role & Key Responsibilities |
 |---|---|---|---|---|
 | **`ui-service`** | `3000` | [`frontend/`](file:///D:/AIDeV/frontend) | Next.js 14, React, Tailwind CSS, Lucide Icons | Web UI hosting Archon RAG inspector, VS Code-style Agent IDE, and Evaluation Dashboard. |
-| **`orchestrator-service`** | `8000` | [`services/orchestrator_service/`](file:///D:/AIDeV/services/orchestrator_service) | FastAPI, Uvicorn, HTTPX | Central gateway, workspace file explorer (`os.scandir`), terminal process execution, multi-turn agent chat, cloud LLM proxy, prompt synthesis. |
-| **`rag-service`** | `8001` | [`services/rag_service/`](file:///D:/AIDeV/services/rag_service) | FastAPI, ChromaDB, SentenceTransformers, Rank-BM25 | Hybrid search pipeline combining Okapi BM25 and `BAAI/bge-small-en-v1.5` embeddings, re-ranked via `ms-marco-MiniLM-L-6-v2`. |
-| **`ingestion-service`** | `8002` | [`services/ingestion_service/`](file:///D:/AIDeV/services/ingestion_service) | FastAPI, PyYAML, JSON | Semantic chunker for OpenAPI 3.0, Swagger 2.0, Postman Collections, and Markdown architecture guides with SHA-256 deduplication. |
-| **`evaluation-service`** | `8003` | [`services/evaluation_service/`](file:///D:/AIDeV/services/evaluation_service) | FastAPI, HTTPX, psutil | Benchmark engine executing 78 evaluation runs across 3 candidate LLMs, scored by local `qwen2.5:7b` CoT Judge. |
+| **`orchestrator-service`** | `8000` | `services/orchestrator_service/` | FastAPI, Uvicorn, HTTPX | Central modularized gateway (`routers/`, `services/`, `ci_approvals/`), mounts `conformance/` + `cli/`, bundles SCIP extraction & lexical search fallback, terminal & agent chat. |
+| **`rag-service`** | `8001` | `services/rag_service/` | FastAPI, ChromaDB, SentenceTransformers, Rank-BM25 | Hybrid search pipeline combining Okapi BM25 and `BAAI/bge-small-en-v1.5` embeddings, re-ranked via `ms-marco-MiniLM-L-6-v2`. |
+| **`ingestion-service`** | `8002` | `services/ingestion_service/` | FastAPI, PyYAML, JSON | Semantic chunker for OpenAPI 3.0, Swagger 2.0, Postman Collections, Markdown, and SCIP code graphs. |
+| **`evaluation-service`** | `8003` (`eval` profile) | `services/evaluation_service/` | FastAPI, HTTPX, psutil | Opt-in benchmark engine executing 78 evaluation runs across 3 candidate LLMs (`docker compose --profile eval up -d`). |
 | **`ollama`** | `11434` | Host / WSL2 | Local LLM Runtime | Serves `gemma3:4b`, `codellama:7b`, `starcoder2:3b`, `qwen2.5:7b` with GPU/CPU acceleration. |
 
 ---
@@ -91,8 +91,11 @@ D:\AIDeV\
 ├── frontend/                              # Next.js 14 Web Application
 │   ├── src/app/
 │   │   ├── components/
-│   │   │   ├── EvaluationDashboard.tsx    # Lab 4 Benchmark Dashboard
-│   │   │   └── evaluation/                # Evaluation subcomponents (ExecutiveOverview, Charts, etc.)
+│   │   │   ├── ui/                        # Shared UI primitives & markdown renderer
+│   │   │   ├── architect/                 # ArcGen Studio & architecture diagrams
+│   │   │   ├── conformance/               # Conformance Studio, canvas & violation insights
+│   │   │   ├── evaluation/                # Lab 4 Benchmark Dashboard & ablation tabs
+│   │   │   └── workspace/                 # File chips, knowledge graph, GitHub & runner hooks
 │   │   ├── globals.css                    # Styling and dark-mode themes
 │   │   ├── layout.tsx                     # App layout root
 │   │   └── page.tsx                       # Main Studio: RAG Explorer + Archon Agent IDE
@@ -104,7 +107,8 @@ D:\AIDeV\
 │   │   ├── app/
 │   │   │   ├── chunker.py                 # OpenAPI, Postman, Markdown specialized parsers
 │   │   │   ├── config.py                  # Environment config
-│   │   │   └── main.py                    # Endpoints: /api/parse-file, /api/parse-dataset
+│   │   │   ├── scip_extractor.py          # Python AST SCIP graph & chunk extractor
+│   │   │   └── main.py                    # Endpoints: /api/parse-file, /api/parse-dataset, /api/parse-scip
 │   │   └── Dockerfile
 │   ├── rag_service/                       # Hybrid Retrieval Microservice (:8001)
 │   │   ├── app/
@@ -115,9 +119,12 @@ D:\AIDeV\
 │   ├── orchestrator_service/              # Central Gateway & Agent Engine (:8000)
 │   │   ├── app/
 │   │   │   ├── config.py                  # URLs for RAG, Ingestion, Ollama, Models
-│   │   │   └── main.py                    # File explorer, Terminal runner, Agent Chat, Cloud Keys
+│   │   │   ├── routers/                   # health_rag, workspace, terminal, github, agent, cloud_models, conformance
+│   │   │   ├── services/                  # workspace_paths, llm_providers, knowledge_graph (hosted SCIP fallback), context_suggester, flow_tracer, github_workspace
+│   │   │   ├── ci_approvals/              # models, store, views, whatsapp, discord_bot, prompted_changes, worker, router
+│   │   │   └── main.py                    # App bootstrap & router wiring
 │   │   └── Dockerfile
-│   └── evaluation_service/                # Benchmarking Microservice (:8003)
+│   └── evaluation_service/                # Benchmarking Microservice (:8003, eval profile)
 │       ├── app/
 │       │   ├── config.py                  # Benchmark configuration
 │       │   ├── corpus_loader.py           # Canonical endpoint loader (74 endpoints)
@@ -128,19 +135,19 @@ D:\AIDeV\
 │       │   ├── storage.py                 # JSON report persistence
 │       │   └── main.py                    # Endpoints: /api/evaluate/run, /api/evaluate/report
 │       └── Dockerfile
-├── scripts/                               # Operational Scripts
-│   ├── b2b_dataset_generator.py           # Generator for synthetic OpenAPI / Guide corpora
-│   ├── run_evaluation.py                  # CLI runner for evaluation benchmark
-│   ├── start_all.sh                       # Native startup script for all services
-│   ├── verify_api.py                      # Health and API sanity verification
-│   └── verify_microservices.py            # Deep end-to-end integration tester
-├── plans/                                 # Engineering Specifications & Lab Runbooks
-│   ├── dataset_augmentation_plan.md       # Corpus design specification
-│   ├── evaluation_frontend_plan.md        # UI design specification for eval dashboard
-│   └── evaluation_service_plan.md         # Microservice specification for eval harness
+├── scripts/                               # Operational, Azure & Evaluation Scripts
+│   ├── azure/                             # Azure deployment & region/sleep/wake scripts
+│   ├── eval/                              # Dataset generators, run_evaluation.py, verification scripts
+│   └── ops/                               # start_all.sh, start_prod.sh, stop_prod.sh, run.sh, VM setup
+├── docs/                                  # Reports & Engineering Plans
+│   ├── LAB4_REPORT.md                     # Formal Lab 4 Benchmark Report & Analysis
+│   └── plans/                             # Dataset & evaluation specifications
+├── benchmarks/                            # Saved benchmark reports & sample API specs
+│   ├── ablation_report_scip.json
+│   ├── evaluation_report.json
+│   ├── evaluation_report_llm_judge.json
+│   └── example_api.yaml
 ├── docker-compose.yml                     # Unified multi-container orchestrator
-├── evaluation_report_llm_judge.json       # Ground-truth 78-run benchmark results scored by Qwen 2.5 7B
-├── LAB4_REPORT.md                         # Formal Lab 4 Benchmark Report & Analysis
 └── README.md                              # Main public-facing documentation
 ```
 
@@ -226,8 +233,11 @@ docker compose logs -f orchestrator-service rag-service
 
 ### Running the Evaluation Harness
 ```bash
+# Start with evaluation-service enabled
+docker compose --profile eval up -d
+
 # Trigger full 26-question evaluation across all models via CLI
-python scripts/run_evaluation.py
+python scripts/eval/run_evaluation.py
 
 # Or query the Evaluation Service directly
 curl -X POST http://localhost:8003/api/evaluate/run \

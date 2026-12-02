@@ -154,9 +154,6 @@ ehthumbs.db
 Thumbs.db
 
 # Project Runtime Data & Next.js
-backend/data/
-backend/venv/
-backend/server.log
 services/**/data/
 **/data/chroma_db/
 node_modules/

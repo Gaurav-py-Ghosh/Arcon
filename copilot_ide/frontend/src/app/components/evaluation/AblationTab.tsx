@@ -1,6 +1,6 @@
 "use client";
 import React, { useState, useEffect } from 'react';
-import { Glyph } from '../Icons';
+import { Glyph } from '../ui/Icons';
 import { DEFAULT_ABLATION_DATA, AblationReport, QuestionComparisonItem } from './ablationReportData';
 import { EVALUATION_API_BASE, errorMessage } from '@/lib/api';
 

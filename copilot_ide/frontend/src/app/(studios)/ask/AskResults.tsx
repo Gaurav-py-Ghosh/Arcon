@@ -1,6 +1,6 @@
 "use client";
 import React from 'react';
-import { FormattedMarkdown } from '../../components/markdown/FormattedMarkdown';
+import { FormattedMarkdown } from '../../components/ui/markdown/FormattedMarkdown';
 import { useAsk } from './AskContext';
 import type { RetrievalHit } from './useAskState';
 

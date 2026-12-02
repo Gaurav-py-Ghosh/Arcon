@@ -1,6 +1,6 @@
 "use client";
 import React, { useEffect, useRef, useState } from 'react';
-import { Icons } from '../../components/Icons';
+import { Icons } from '../../components/ui/Icons';
 
 /* -- File Icon Helper with Clean Badges & SVGs --------------- */
 export function getFileIcon(filename: string, isDirectory: boolean = false, isOpen: boolean = false) {

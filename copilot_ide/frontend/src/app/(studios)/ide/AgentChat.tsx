@@ -1,11 +1,11 @@
 "use client";
 import React, { useState } from 'react';
-import { Icons, Glyph } from '../../components/Icons';
-import { FormattedMarkdown } from '../../components/markdown/FormattedMarkdown';
-import { detectTargetFilename } from '../../components/markdown/CodeBlock';
-import ContextFileChips from '../../components/ContextFileChips';
+import { Icons, Glyph } from '../../components/ui/Icons';
+import { FormattedMarkdown } from '../../components/ui/markdown/FormattedMarkdown';
+import { detectTargetFilename } from '../../components/ui/markdown/CodeBlock';
+import ContextFileChips from '../../components/workspace/ContextFileChips';
 import { useIde } from './IdeContext';
-import { ResizeHandle, usePanelSize } from '../../components/ResizeHandle';
+import { ResizeHandle, usePanelSize } from '../../components/ui/ResizeHandle';
 import { ConformancePanel } from './ConformancePanel';
 
 /* -- Agent chat panel - */

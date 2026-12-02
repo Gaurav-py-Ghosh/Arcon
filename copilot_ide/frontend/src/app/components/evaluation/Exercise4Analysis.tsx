@@ -1,6 +1,6 @@
 "use client";
 import React from 'react';
-import { Glyph } from '../Icons';
+import { Glyph } from '../ui/Icons';
 import { EVALUATION_DATA } from './evaluationData';
 import { HallucinationExplainer } from './HallucinationExplainer';
 

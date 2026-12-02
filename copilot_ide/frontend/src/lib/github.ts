@@ -3,7 +3,7 @@
  * (`/proxy/<path>`) and it adds the token, so the page never sees it.
  * Otherwise they go straight to the orchestrator with the token kept in
  * memory for this tab, if any. Keep in step with GITHUB_ROUTES in
- * shared/runner/server.py.
+ * cli/runner/server.py.
  */
 import { RUNNER_URL, type RunnerState } from './runner.ts';
 

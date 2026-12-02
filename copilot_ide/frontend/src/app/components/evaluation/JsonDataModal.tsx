@@ -1,6 +1,6 @@
 "use client";
 import React, { useState, useMemo } from 'react';
-import { Dialog } from '../Dialog';
+import { Dialog } from '../ui/Dialog';
 import { EVALUATION_DATA } from './evaluationData';
 
 interface JsonDataModalProps {

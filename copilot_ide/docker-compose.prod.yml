@@ -63,8 +63,8 @@ services:
       - "8000:8000"
     volumes:
       - .:/workspace
-      - ../conformance:/workspace/conformance:ro
-      - ../shared:/workspace/shared:ro
+      - ../conformance:/app/conformance:ro
+      - ../cli:/app/cli:ro
       - ../test_codebases:/archon_repo/test_codebases:ro
       - ${HOST_USERS_DIR:-/tmp}:/mnt/c/Users:ro
     environment:

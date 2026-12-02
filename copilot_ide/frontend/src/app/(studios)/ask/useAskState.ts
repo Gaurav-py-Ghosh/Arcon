@@ -2,7 +2,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useModels } from '../ModelsContext';
 import { API_BASE, errorDetail } from '@/lib/api';
-import { useFeedback } from '../../components/Feedback';
+import { useFeedback } from '../../components/ui/Feedback';
 import { PIPELINE_STAGES } from './RagPipeline';
 
 /* -- Ask studio state and actions: retrieval, streaming generation, uploads - */

@@ -344,9 +344,11 @@ def run_full_ablation(
         )
 
         # Also persist report to disk for frontend static import
+        from pathlib import Path
+        copilot_dir = Path(__file__).resolve().parents[3]
         out_paths = [
-            "D:/AIDeV/ablation_report_scip.json",
-            "D:/AIDeV/frontend/src/app/components/evaluation/ablationReportData.json"
+            copilot_dir / "benchmarks" / "ablation_report_scip.json",
+            copilot_dir / "frontend" / "src" / "app" / "components" / "evaluation" / "ablationReportData.json",
         ]
         for p in out_paths:
             try:

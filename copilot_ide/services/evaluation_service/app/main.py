@@ -417,8 +417,13 @@ async def get_latest_ablation_report():
     # Fallback to static file if exists
     import os
     import json
-    for p in ["D:/AIDeV/ablation_report_scip.json", "D:/AIDeV/frontend/src/app/components/evaluation/ablationReportData.json"]:
-        if os.path.exists(p):
+    from pathlib import Path
+    copilot_dir = Path(__file__).resolve().parents[3]
+    for p in [
+        copilot_dir / "benchmarks" / "ablation_report_scip.json",
+        copilot_dir / "frontend" / "src" / "app" / "components" / "evaluation" / "ablationReportData.json",
+    ]:
+        if p.exists():
             try:
                 with open(p, "r", encoding="utf-8") as f:
                     return json.load(f)

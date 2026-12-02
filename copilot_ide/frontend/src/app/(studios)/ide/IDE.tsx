@@ -2,16 +2,16 @@
 import React, { useEffect, useRef } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { parseIdeLink, replaceQuery } from '@/lib/deepLinks';
-import { Icons } from '../../components/Icons';
-import CodeKnowledgeGraph from '../../components/CodeKnowledgeGraph';
-import SourcegraphIndexDrawer from '../../components/SourcegraphIndexDrawer';
-import GitHubOpenModal from '../../components/GitHubOpenModal';
-import AutoForkPromptModal from '../../components/AutoForkPromptModal';
+import { Icons } from '../../components/ui/Icons';
+import CodeKnowledgeGraph from '../../components/workspace/CodeKnowledgeGraph';
+import SourcegraphIndexDrawer from '../../components/workspace/SourcegraphIndexDrawer';
+import GitHubOpenModal from '../../components/workspace/GitHubOpenModal';
+import AutoForkPromptModal from '../../components/workspace/AutoForkPromptModal';
 import { useModels } from '../ModelsContext';
 import { API_BASE } from '@/lib/api';
 import { githubFetch } from '@/lib/github';
 import { saveGitHubToken, takeLegacyToken } from '@/lib/runner';
-import { useRunner } from '../../components/useRunner';
+import { useRunner } from '../../components/workspace/useRunner';
 import { IdeContext, Ide, IdeProps } from './IdeContext';
 import { useIdeStore } from './useIdeStore';
 import { useApiKeys } from './useApiKeys';
@@ -23,7 +23,7 @@ import { Sidebar } from './Sidebar';
 import { EditorPane } from './EditorPane';
 import { AgentChat } from './AgentChat';
 import { IdeDialogs } from './IdeDialogs';
-import { useCommand } from '../../components/commandsContext';
+import { useCommand } from '../../components/workspace/commandsContext';
 import { writeLastProject } from './lastProject';
 
 /* -- VS Code Style Archon Agent IDE Workspace ---------------- */

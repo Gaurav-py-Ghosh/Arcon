@@ -1,117 +1,78 @@
-cd copilot_ide
-docker compose up -d orchestrator-service ui-service
-
-docker restart apicopilot-ui apicopilot-orchestrator
 # Archon
 
-Multi-agent system that generates software architecture from requirements and verifies whether a codebase actually conforms to it. Built on LangGraph — no model training or GPU required.
+**Architecture Generation & Structural Conformance Platform**
 
-## Overview
+Archon is an automated architectural intelligence platform that checks existing Python codebases for structural violations (layering breaches, circular dependencies, architectural drift), classifies modules semantically, generates software architectures from SRS requirements, and powers the Archon Copilot IDE.
 
-Archon has two connected halves:
+---
 
-1. **Generation** — given a software requirements specification (SRS), a scoped multi-agent pipeline (adapted from the MAAD framework) produces a human-readable architecture diagram plus a machine-readable ruleset describing allowed dependencies between architectural layers.
+## Core Capabilities
 
-2. **Conformance Checking** — given an actual codebase, the system extracts its real dependency graph, maps modules onto the declared architectural layers using an LLM classification agent, and checks it against the ruleset from step 1 — flagging layering violations, circular dependencies, and producing an overall architecture health score.
+- **Conformance Checking (`conformance/`)**: Deterministic AST dependency extraction (`extraction.py`), NetworkX graph building and Tarjan SCC cycle detection (`graph.py`), and JSON-contract rule validation (`checker.py`) with health scoring and vis-network reporting (`visualize.py`).
+- **Studio & Self-Healing (`conformance/studio/`, `conformance/healing/`)**: FastAPI conformance studio service, blueprint/architecture conversion, and guarded automated violation healing.
+- **CLI & Local Runner (`cli/`, `cli/runner/`)**: `archon` CLI (`check`, `self-check`, `runner`, `tui`, CI approval gate, and CI heal) plus a local aiohttp WebSocket PTY runner on `127.0.0.1:7337`.
+- **Archon Copilot IDE (`copilot_ide/`)**:
+  - **Next.js Frontend (`frontend/`)**: RAG explorer, Code IDE, ArcGen Studio, Conformance Studio, and Evaluation Dashboard.
+  - **Orchestrator Service (`services/orchestrator_service/`)**: Unified FastAPI gateway mounting `conformance/` and `cli/` in-process, providing workspace/GitHub/terminal/agent routers, CI approval bots, and bundled SCIP AST indexing + lexical search fallback when standalone `ingestion-service` / `rag-service` containers are not deployed.
+  - **ArcGen Service (`services/arcgen_service/`)**: Separate FastAPI microservice (`google-adk` + `litellm`) for SRS-to-architecture synthesis and ATAM/MAAD tradeoff evaluation.
+  - **RAG, Ingestion & Evaluation (`services/rag_service/`, `services/ingestion_service/`, `services/evaluation_service/`)**: Hybrid BM25 + ChromaDB + Cross-Encoder search, OpenAPI/Markdown/SCIP chunking, and opt-in `eval` Docker Compose profile.
 
-The two halves connect through a single shared contract: a Pydantic-validated JSON ruleset schema (see `shared/schema.py`), inspired by the layer-contract model used in import-linter (https://import-linter.readthedocs.io/).
+---
 
-## Why this project
+## Quick Start
 
-Existing research on LLMs for software architecture focuses heavily on generation (e.g., MAAD, arXiv:2606.01385); architecture conformance checking — verifying that an already-implemented codebase still matches its intended design — remains an explicitly underexplored task (Schmid et al., arXiv:2505.16697). Archon targets that gap directly.
+### 1. Installation (Conformance Engine & CLI)
 
-## Architecture Flow
+```bash
+pip install -r requirements.txt
+pip install -e .
+```
 
-SRS (text)
-   -> [Generation Agents]
-   -> architecture diagram + JSON ruleset
-   -> [Conformance Agents] (given an actual codebase)
-   -> violation report + health score
+### 2. Verify Self-Conformance
 
-## Tech Stack
+```bash
+archon self-check
+```
 
-- LangGraph — agent orchestration for both halves
-- Pydantic — shared ruleset schema/contract validation
-- Claude / GPT API — LLM calls (no fine-tuning, no local GPU needed)
-- networkx — dependency graph construction, cycle detection
-- ast / pydeps — static dependency extraction from Python codebases
-- click — CLI interface
+### 3. Check a Codebase
+
+```bash
+archon check test_codebases/ecommerce_platform -o audit_report.html
+```
+
+More CLI flags and commands are documented in [docs/cli_commands.md](docs/cli_commands.md).
+
+### 4. Start Archon Copilot IDE Stack
+
+```bash
+cd copilot_ide
+docker compose up -d
+# Optional evaluation service profile:
+docker compose --profile eval up -d
+```
+
+- Web UI: `http://localhost:3000`
+- Orchestrator + Conformance API: `http://localhost:8000`
+- RAG Service: `http://localhost:8001`
+- Ingestion Service: `http://localhost:8002`
+- ArcGen Service: `http://localhost:8004`
+
+---
 
 ## Project Structure
 
 ```text
-archon/
-├── conformance/       # Codebase AST -> layer mapping -> architectural violation report
-├── generation/        # SRS -> architecture + ruleset (ArcGen multi-agent engine)
-│   └── ArcGen/        # Phase A elicitation, Phase B pattern matcher & ATAM tradeoff generator
-├── copilot_ide/       # Archon Copilot Pair-Programming Studio & Microservices RAG IDE
-│   ├── frontend/      # Next.js 14 web app (Agent IDE, ArcGen Studio, Qualitative Benchmark)
-│   ├── services/      # FastAPI microservices (RAG, Orchestrator, Ingestion, Eval, ArcGen)
-│   ├── dataset/       # 21 Ground-truth API specs & architecture guides
-│   └── docker-compose.yml
-├── shared/            # Jointly-owned: schema, fixtures, CLI entry point
-└── docs/              # Design decisions, evaluation results
+Archon/
+├── conformance/                  # Core AST extraction, graph/cycle engine, checker, schemas, fixtures, studio, healing
+├── cli/                          # Top-level `archon` CLI, TUI, approval gate, CI heal, and local runner (`cli/runner/`)
+├── copilot_ide/                  # Next.js frontend + FastAPI microservices + Azure/ops/eval scripts + benchmarks + docs
+├── context/                      # Repository map (CODEBASE_MAP.md)
+├── docs/                         # CLI command reference (`cli_commands.md`)
+├── experiments/                  # Classifier evaluation harness (`classifier_eval/`)
+├── jenkins/                      # Jenkins CI container & JCasC configuration
+├── kube-pred/                    # Runtime Kubernetes/Prometheus anomaly detection module
+├── test_codebases/               # Sample codebases (e.g. ecommerce_platform)
+├── Jenkinsfile                   # CI pipeline (self-check, test suites, audit, Azure deploy)
+├── pyproject.toml                # Python package definition (`archon` console script)
+└── requirements.txt              # Root Python dependencies
 ```
-
-## Usage
-
-### 1. Web UI Conformance Dashboard
-```bash
-streamlit run app.py
-```
-
-### 2. Fast CLI Architecture Conformance Checks
-```bash
-# 1. Audit Archon on itself (Dogfooding mode - 0 arguments needed!)
-archon self-check
-
-# 2. Audit any external project or demo codebase (runs fast & offline by default)
-archon check test_codebases/ecommerce_platform
-archon check "C:\path\to\YourProject"
-
-# 3. Generate an interactive visual HTML audit report
-archon check test_codebases/ecommerce_platform -o audit_report.html
-```
-*(See `cli_commands.txt` for the complete cheat sheet of flags, LLM providers, and CI/CD threshold options).*
-
-### 3. Archon Copilot IDE & Microservices Studio
-Launch the full containerized pair-programming IDE and RAG stack:
-```bash
-cd copilot_ide
-docker compose up -d
-# Frontend Studio: http://localhost:3000
-# Orchestrator Gateway: http://localhost:8000
-# RAG Search Service: http://localhost:8001
-# Ingestion Service: http://localhost:8002
-# Evaluation Benchmark Service: http://localhost:8003
-```
-
-#### Real terminal and GitHub sign-in: `archon`
-The IDE's terminal runs in your own shell on your own machine through a small local runner. Start it from the folder you want the terminal to open in:
-```bash
-pip install -e ".[runner]"   # once
-cd path/to/your/project
-archon                       # same as `archon runner`; Ctrl+C stops it
-```
-It listens on `127.0.0.1:7337` and opens the IDE. Interactive programs (`python`, `htop`, `vim`), colours and Ctrl+C all work. Each terminal tab is a separate shell.
-
-The runner also keeps your GitHub token in the OS keychain (`~/.archon/credentials.json` when no keychain is available). The browser never stores or reads the token. GitHub calls from the IDE go through the runner, which adds the token.
-
-Only the IDE's origin can talk to the runner. To use other ports, run `archon runner --port`, `--ui-url` or `--api-url`, and set `NEXT_PUBLIC_RUNNER_URL` for the UI.
-
-Without the runner, the IDE still works. The terminal falls back to a basic one-command-at-a-time shell in the container, and a token you enter is kept only until the tab reloads.
-
-
-## Status
-
-Work in progress — 3-month build, 2 contributors. See docs/architecture_decisions.md for schema decisions and docs/evaluation.md for accuracy/benchmark results as they're produced.
-
-## References
-
-- Schmid et al., Software Architecture Meets LLMs: A Systematic Literature Review, arXiv:2505.16697
-- Li et al., Bridging Requirements and Architecture: Multi-Agent Orchestration with External Knowledge and Hierarchical Memory (MAAD), arXiv:2606.01385
-- import-linter (https://import-linter.readthedocs.io/) — layer contract model reference
-
-## License
-
-MIT

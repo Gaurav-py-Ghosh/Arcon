@@ -7,7 +7,7 @@ on:
     paths:
       - 'copilot_ide/**'
       - 'conformance/**'
-      - 'shared/**'
+      - 'cli/**'
 
 jobs:
   build-and-deploy:

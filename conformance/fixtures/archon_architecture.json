@@ -1,0 +1,91 @@
+{
+  "version": "1.0",
+  "project_name": "Archon System Architecture",
+  "default_policy": "default-deny",
+  "unclassified_policy": "flag_for_review",
+  "layers": [
+    {
+      "name": "Presentation",
+      "description": "Delivery entrypoints: CLI automation commands (cli.*) and Studio HTTP API router (conformance.studio.api). Translates user or CI input into application workflows.",
+      "match_patterns": ["cli", "cli.main", "cli.tui", "cli.heal_ci", "cli.approval_gate", "*studio.api*"]
+    },
+    {
+      "name": "Application",
+      "description": "Workflows and high-level use-case orchestration: Self-Healing autonomous remediation agent (healing.*), violation assessor, layer matching orchestrator, and Studio services.",
+      "match_patterns": ["*healing*", "*assessor_agent*", "*studio*", "*layer_matching*"]
+    },
+    {
+      "name": "Domain",
+      "description": "Core deterministic logic, data models, and analysis engines: AST static dependency parser (extraction.py), NetworkX reality graph (graph.py), deterministic rule verification engine (checker.py), and Pydantic ruleset contracts (conformance.schemas).",
+      "match_patterns": ["conformance", "*checker*", "*extraction*", "*graph*", "*schemas*"]
+    },
+    {
+      "name": "Infrastructure",
+      "description": "External integration drivers, local runner adapters, and renderers: External/GPU LLM provider client adapters (classifier_agent.py, kev_classifier.py), Jenkins trigger adapter (jenkins.py), local runner adapter (cli.runner.*), GitHub/session I/O, and vis-network HTML generator (visualize.py).",
+      "match_patterns": ["*classifier_agent*", "*kev_classifier*", "*visualize*", "*jenkins*", "*github_import*", "*session*", "*cli.runner*"]
+    },
+    {
+      "name": "Observability",
+      "description": "System monitoring, telemetry, and metrics export: Prometheus metrics exporter (monitoring latency, health scores, LLM token costs), health checks, and Docker containerization hooks.",
+      "match_patterns": ["*telemetry*", "*monitoring*", "*metrics*"]
+    }
+  ],
+  "rules": [
+    {
+      "source_layer": "Presentation",
+      "target_layer": "Application",
+      "type": "allow",
+      "reason": "Presentation triggers Studio audit workflows and Self-Healing remediation passes.",
+      "severity": "major"
+    },
+    {
+      "source_layer": "Presentation",
+      "target_layer": "Domain",
+      "type": "allow",
+      "reason": "Presentation displays Domain structures like the Reality Graph and Architecture Health Score.",
+      "severity": "major"
+    },
+    {
+      "source_layer": "Presentation",
+      "target_layer": "Infrastructure",
+      "type": "allow",
+      "reason": "Presentation invokes the local IDE runner, Jenkins triggers, and vis-network / classifier adapters.",
+      "severity": "minor"
+    },
+    {
+      "source_layer": "Application",
+      "target_layer": "Domain",
+      "type": "allow",
+      "reason": "Application workflows consume and validate Domain AST graphs, checker reports, and Pydantic ruleset contracts.",
+      "severity": "critical"
+    },
+    {
+      "source_layer": "Application",
+      "target_layer": "Infrastructure",
+      "type": "allow",
+      "reason": "Studio services and Healing agents query external LLMs and Git/session adapters through infrastructure modules.",
+      "severity": "major"
+    },
+    {
+      "source_layer": "Infrastructure",
+      "target_layer": "Domain",
+      "type": "allow",
+      "reason": "Infrastructure adapters read Domain AST sources and populate Domain schema models.",
+      "severity": "major"
+    },
+    {
+      "source_layer": "Observability",
+      "target_layer": "Domain",
+      "type": "allow",
+      "reason": "Prometheus metric collectors record health scores and violation metrics directly from the Domain engine.",
+      "severity": "minor"
+    },
+    {
+      "source_layer": "Observability",
+      "target_layer": "Application",
+      "type": "allow",
+      "reason": "Observability tracks workflow duration, iteration counts, and LLM token usage across agents.",
+      "severity": "minor"
+    }
+  ]
+}

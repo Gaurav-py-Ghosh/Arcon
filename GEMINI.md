@@ -9,17 +9,16 @@
 
 ### Rules
 - AGAI work happens on `agai-dev` only. Do not commit AGAI-specific code to `main`.
-- AGAI **imports** Archon (`conformance/`, `shared/`); treat those as a dependency. If an AGAI feature needs a change in core Archon modules, flag it — that change likely belongs on `main` too (then merge `main` into `agai-dev`).
+- AGAI **imports** Archon (`conformance/`); treat it as a dependency. If an AGAI feature needs a change in core Archon modules, flag it — that change likely belongs on `main` too (then merge `main` into `agai-dev`).
 - Check `git branch --show-current` before committing.
 
 ## Archon Layout
 
-- `conformance/` — deterministic engine. `extraction.py` (AST imports) → `graph.py` (NetworkX DiGraph, Tarjan cycles) → `checker.py` (rules vs. layer map → violations, health score). `classifier_agent.py` = LangChain LLM layer classifier (Groq/NVIDIA/Gemini/OpenAI/Qwen). `visualize.py` = vis-network HTML. `studio/` = FastAPI API for Conformance Studio.
-- `copilot_ide/services/arcgen_service/` — ArcGen microservice (:8004, the only copy): SRS → architecture + ATAM tradeoffs (MAAD-inspired). Plain Python pipeline in `app/`, no LangGraph. Own venv `.venv` (py3.14).
-- `shared/` — `schema.py` (Pydantic ruleset contract, import-linter style), `fixtures/` (e.g. `clean_architecture.json`), `cli/main.py` (`archon` CLI).
-- `copilot_ide/` — Next.js frontend (`frontend/`) + FastAPI microservices (`services/`) via `docker-compose.yml`.
+- `conformance/` — deterministic engine. `extraction.py` (single-pass AST imports) → `graph.py` (NetworkX DiGraph, Tarjan SCC cycles) → `checker.py` (rules vs. layer map → violations, health score). `schemas.py` (Pydantic ruleset contract), `fixtures/` (e.g. `clean_architecture.json`, `archon_architecture.json`), `layer_matching.py` (pre-compiled pattern matchers), `jenkins.py` (CI trigger helper), `classifier_agent.py` = LangChain LLM layer classifier, `visualize.py` = vis-network HTML, `studio/` = Studio API & session engine, `healing/` = sandboxed auto-healing.
+- `copilot_ide/services/arcgen_service/` — ArcGen microservice (:8004, separate container due to `google-adk` + `litellm` dep constraints): SRS → architecture + ATAM tradeoffs (MAAD-inspired). Plain Python pipeline in `app/`, no LangGraph. Own venv `.venv` (py3.14).
+- `cli/` — top-level `archon` CLI package (`main.py`, `tui.py`, `heal_ci.py`, `approval_gate.py`, `runner/`, `tests/`).
+- `copilot_ide/` — Next.js frontend (`frontend/`, components grouped under `ui/`, `architect/`, `conformance/`, `evaluation/`, `workspace/`) + FastAPI microservices (`services/`) via `docker-compose.yml` (`orchestrator-service` mounts `conformance/` & `cli/` in-process and bundles hosted SCIP fallback; `evaluation-service` behind `profiles: ["eval"]`).
 - `test_codebases/ecommerce_platform` — demo target with seeded violations.
-- `app.py` — Streamlit dashboard.
 - `kube-pred/` — runtime anomaly detection on Prometheus metrics. All work stays in this folder. Own venv `kube-pred/.venv`.
 - `context/CODEBASE_MAP.md` — file-by-file index. **Read it first** when locating code. Update it when adding, moving, or deleting modules/routes.
 
@@ -32,12 +31,11 @@ Graphs come from AST (never LLM); LLMs only for semantic classification; rules c
 pip install -r requirements.txt && pip install -e .
 archon self-check
 archon check test_codebases/ecommerce_platform [-o audit_report.html]
-streamlit run app.py
-cd copilot_ide && docker compose up -d      # UI :3000, orchestrator :8000, rag :8001, ingestion :8002, eval :8003, arcgen :8004
+cd copilot_ide && docker compose up -d      # UI :3000, orchestrator :8000, rag :8001, ingestion :8002, arcgen :8004 (eval :8003 via --profile eval)
 python archon_agai/run_session.py           # AGAI ADK session (needs GOOGLE_API_KEY)
 ```
 
-More CLI flags: `cli_commands.txt`. API keys live in root `.env` (never commit).
+More CLI flags: `docs/cli_commands.md`. API keys live in root `.env` (never commit).
 
 ## Commit Rules
 - **No AI attribution**: no `Co-Authored-By` trailers, no "Generated with AI" lines. Commit as the user's git identity only.
@@ -64,7 +62,7 @@ Archon Copilot planned as three surfaces (web, Ink CLI, Electron-style IDE app) 
 AIOps module in `kube-pred/` for anomaly detection on Prometheus metrics. Meant as a real tool. Pipeline: architecture gen → conformance → auto-fix → auto-containerise → Kubernetes → kube-pred. Keep detection deterministic; LLM only explains.
 
 ### Local Runner
-`archon` (or `archon runner`) starts a local aiohttp server on 127.0.0.1:7337. WebSocket PTY shell + GitHub token (OS keychain via `keyring`, else `~/.archon`). Code in `shared/runner/`.
+`archon` (or `archon runner`) starts a local aiohttp server on 127.0.0.1:7337. WebSocket PTY shell + GitHub token (OS keychain via `keyring`, else `~/.archon`). Code in `cli/runner/`.
 
 ### College DGX Cluster
 - SSH: `dgx-s-bmu-soet-230798@10.1.0.176` (key auth with `~/.ssh/id_ed25519`; never use/store the password).

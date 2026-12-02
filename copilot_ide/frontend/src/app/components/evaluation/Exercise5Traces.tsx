@@ -1,6 +1,6 @@
 "use client";
 import React, { useState, useMemo } from 'react';
-import { Glyph } from '../Icons';
+import { Glyph } from '../ui/Icons';
 import { EVALUATION_DATA, TraceRecord } from './evaluationData';
 
 interface Exercise5TracesProps {

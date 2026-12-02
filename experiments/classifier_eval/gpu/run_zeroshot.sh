@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs inside the dev pod: installs Kev + Laya, then scores every model at every level.
-# Layout expected: /work/experiments/classifier_eval (this harness) + /work/shared/fixtures.
+# Layout expected: /work/experiments/classifier_eval (this harness) + /work/conformance/fixtures.
 set -uo pipefail
 cd /work
 export HF_HOME=/work/hf USE_TF=0 PIP_DISABLE_PIP_VERSION_CHECK=1

@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { EvaluationDashboard } from '../../components/EvaluationDashboard';
+import { EvaluationDashboard } from '../../components/evaluation/EvaluationDashboard';
 
 export const metadata: Metadata = { title: 'Evaluation' };
 

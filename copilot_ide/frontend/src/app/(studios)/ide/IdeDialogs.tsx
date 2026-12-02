@@ -1,7 +1,7 @@
 "use client";
 import React, { useRef, useState } from 'react';
-import { Dialog } from '../../components/Dialog';
-import { Icons } from '../../components/Icons';
+import { Dialog } from '../../components/ui/Dialog';
+import { Icons } from '../../components/ui/Icons';
 import { getFileIcon } from './FileTree';
 import { useIde } from './IdeContext';
 import { API_BASE } from '@/lib/api';

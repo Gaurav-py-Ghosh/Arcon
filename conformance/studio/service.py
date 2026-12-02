@@ -12,13 +12,19 @@ from typing import Dict, List, Any, Optional, Set
 import networkx as nx
 
 # Add Archon root to sys.path
-ROOT_DIR = Path("/workspace") if Path("/workspace/conformance").exists() else Path(__file__).resolve().parent.parent.parent
-if str(ROOT_DIR) not in sys.path:
-    sys.path.insert(0, str(ROOT_DIR))
+_pkg_root = Path(__file__).resolve().parent.parent.parent
+ROOT_DIR = Path("/workspace") if Path("/workspace/services").exists() else _pkg_root
+if str(_pkg_root) not in sys.path:
+    sys.path.insert(0, str(_pkg_root))
 
-from conformance.extraction import extract_project_dependencies, iter_python_files, read_module_source
+from conformance.extraction import read_module_source, scan_project_ast
 from conformance.graph import build_dependency_graph, find_cycles, STDLIB_MODULES
 from conformance.checker import check_architecture, ArchitecturalViolation, ConformanceReport
+from conformance.layer_matching import (
+    compile_layer_matchers,
+    heuristic_layer_classify,
+    match_layer_by_patterns,
+)
 from conformance.studio.blueprints import get_blueprint_by_id, load_available_blueprints, normalize_ruleset
 from conformance.studio.session import save_session
 
@@ -49,51 +55,6 @@ def is_composition_root_file(file_path: Path, rel_path: str) -> bool:
         return ("__main__" in src) and not has_defs
     except Exception:
         return False
-
-def match_layer_by_patterns(module_name: str, layers_def: List[Dict[str, Any]]) -> Optional[str]:
-    """Matches a module name against blueprint regex/glob patterns."""
-    import fnmatch
-    mod_lower = module_name.lower()
-    for layer in layers_def:
-        patterns = layer.get("match_patterns", [])
-        for pattern in patterns:
-            p_clean = pattern.lower()
-            if fnmatch.fnmatch(mod_lower, p_clean):
-                return layer["name"]
-    return None
-
-def heuristic_layer_classify(module_name: str) -> str:
-    """Keyword layer classifier for files the blueprint patterns don't match.
-    Defaults to Application layer when no specific keywords match."""
-    parts = module_name.lower().split(".")
-    base = parts[-1]
-    full = module_name.lower()
-
-    # A package explicitly named after a layer (e.g. domain/ports.py, or the domain package's
-    # own __init__) wins over file-name keywords.
-    explicit = {"domain": "Domain", "application": "Application",
-                "presentation": "Presentation", "infrastructure": "Infrastructure"}
-    for part in parts[:-1] + [base]:
-        if part in explicit:
-            return explicit[part]
-
-    # Test modules (tests/test_*.py, *_test.py, conftest.py) should not be misclassified as Domain/Infra by filenames like test_rulesets
-    if "tests" in parts[:-1] or "test" in parts[:-1] or base.startswith("test_") or base.endswith("_test") or base == "conftest":
-        return "Application"
-
-    # Only true UI / CLI entrypoints are Presentation
-    if base in ["app", "main", "cli", "interactive_cli"] and any(k in full for k in ["ui", "frontend", "cli", "shared"]):
-        return "Presentation"
-    if any(k in base for k in ["agent", "service", "workflow", "use_case", "pipeline", "orchestrat", "process", "generate", "heal", "evaluator", "judge", "ablation", "elicitation", "generator", "flow"]):
-        return "Application"
-    if any(k in base for k in ["model", "entity", "schema", "domain", "check", "extract", "graph", "core", "rule", "scorer", "metric", "parser", "catalog", "validator", "pattern"]):
-        return "Domain"
-    if any(k in base for k in ["db", "repo", "store", "client", "adapter", "sql", "redis", "visual", "driver", "util", "tool", "config", "chunker", "scip", "search", "loader", "workspace", "storage", "data"]):
-        return "Infrastructure"
-    if any(k in base for k in ["monitor", "telemetry", "log", "trace", "health"]):
-        return "Observability"
-
-    return "Application"
 
 
 def normalize_target_path(p_str: Optional[str], default_root: Path) -> Path:
@@ -323,11 +284,11 @@ class ConformanceService:
         ruleset = blueprint.get("ruleset", {})
         layers_def = ruleset.get("layers", [])
 
-        # 2. Extract dependencies & build NetworkX graph
-        raw_deps = extract_project_dependencies(str(scan_dir))
+        # 2. Extract dependencies & composition roots in a single AST pass, then build graph
+        raw_deps, module_to_file, composition_roots = scan_project_ast(str(scan_dir))
         G = build_dependency_graph(raw_deps)
 
-        # 3. Detect Cycles (Tarjan's algorithm on internal nodes)
+        # 3. Detect Cycles (Tarjan SCC fast-path + capped cycle enumeration on internal nodes)
         cycles = find_cycles(G)
         cycle_nodes_set: Set[str] = set()
         cycle_edges_set: Set[tuple] = set()
@@ -341,6 +302,7 @@ class ConformanceService:
         # classifier. A file the classifier is unsure about, or puts in a group the blueprint
         # doesn't have, is Unclassified and left out of the score.
         layer_names = {l["name"] for l in layers_def}
+        compiled_matchers = compile_layer_matchers(layers_def)
         mapping: Dict[str, str] = {}
         mapped_by: Dict[str, str] = {}
         unmatched: List[str] = []
@@ -350,29 +312,16 @@ class ConformanceService:
                 mapping[node] = "Stdlib"
             elif node_type == "external":
                 mapping[node] = "External"
+            elif node in composition_roots:
+                mapping[node] = "CompositionRoot"
+                mapped_by[node] = "composition_root"
             else:
-                matched = match_layer_by_patterns(node, layers_def)
+                matched = match_layer_by_patterns(node, layers_def, compiled_matchers=compiled_matchers)
                 if matched:
                     mapping[node] = matched
                     mapped_by[node] = "pattern"
                 else:
                     unmatched.append(node)
-
-        # Build relative file paths for IDE jump-to-line (pruning heavy build/cache dirs)
-        module_to_file: Dict[str, str] = {
-            mod: rel for mod, rel, _ in iter_python_files(str(scan_dir))
-        }
-
-        # Exempt pure startup composition roots (e.g. thin root main.py) before AI/heuristic layer assignment.
-        remaining_unmatched: List[str] = []
-        for node in unmatched:
-            rel = module_to_file.get(node)
-            if rel and is_composition_root_file(scan_dir / rel, rel):
-                mapping[node] = "CompositionRoot"
-                mapped_by[node] = "composition_root"
-            else:
-                remaining_unmatched.append(node)
-        unmatched = remaining_unmatched
 
         classifier_info = {"requested": classifier, "used": "heuristic", "detail": ""}
         if classifier.startswith("kev") and unmatched:
