@@ -18,11 +18,19 @@ function resolveServiceBase(configured: string | undefined, defaultPort: number)
   if (typeof window === 'undefined') return `http://127.0.0.1:${defaultPort}`;
 
   const pageHost = window.location.hostname;
+  const pagePort = window.location.port;
   const isLoopback = !pageHost || LOOPBACK_HOSTS.has(pageHost);
 
-  // If running locally (localhost / loopback), use local ports
+  // If running locally on separate Next.js port (:3000), talk to per-service ports (:8000, :8003, :8004)
   if (isLoopback) {
-    return `http://127.0.0.1:${defaultPort}`;
+    if (pagePort === '3000' || pagePort === '') {
+      return `http://127.0.0.1:${defaultPort}`;
+    }
+    // Single-port native server (`archon ui`, e.g. :8420): Orchestrator + ArcGen share origin
+    if (defaultPort === 8003) {
+      return window.location.search.includes('eval=1') ? window.location.origin : '';
+    }
+    return window.location.origin;
   }
 
   // If opened on LAN IP (e.g. 192.168.x.x or 10.x.x.x), use same host with defaultPort

@@ -16,6 +16,7 @@ export function useTerminalActions(ide: IdeProps & IdeStore) {
     setCurrentProjectPath,
     setExecutingCmd,
     setGitBranch,
+    setShowBottomPanel,
     setTerminalCopied,
     setTerminals,
     setWorkspaceTree,
@@ -64,11 +65,14 @@ export function useTerminalActions(ide: IdeProps & IdeStore) {
   };
 
   // Terminal: Run command
-  const handleRunTerminalCommand = async () => {
-    const currentTerm = terminals.find(t => t.id === activeTermId);
+  const handleRunTerminalCommand = async (overrideCmd?: string) => {
+    const currentTerm = terminals.find(t => t.id === activeTermId) || terminals[0];
     if (!currentTerm) return;
-    const rawCmd = currentTerm.input.trim();
+    const rawCmd = (overrideCmd ?? currentTerm.input).trim();
     if (!rawCmd || executingCmd) return;
+    if (overrideCmd) {
+      setShowBottomPanel(true);
+    }
 
     // Handle clear
     if (rawCmd === 'clear') {

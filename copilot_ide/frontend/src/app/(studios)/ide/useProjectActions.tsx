@@ -155,7 +155,12 @@ export function useProjectActions(ide: IdeProps & IdeStore & ApiKeysApi & Editor
   // Load the recent list, plus the open project's branch and tree. With no project open, only the recent list loads.
   const fetchProjectsAndTree = async () => {
     const linked = ide.deepLink?.project;
-    const projectPath = currentProjectPath || linked || readLastProject();
+    const isUnifiedOrigin =
+      typeof window !== 'undefined' &&
+      ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname) &&
+      window.location.port !== '3000' &&
+      window.location.port !== '';
+    const projectPath = currentProjectPath || linked || (isUnifiedOrigin ? '' : readLastProject());
     setLoadingTree(true);
     try {
       const projRes = await fetch(`${apiBase}/api/workspace/projects`);

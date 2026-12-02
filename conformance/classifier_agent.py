@@ -55,14 +55,26 @@ _OMNIKEY_MODELS_CACHE: Dict[Tuple[str, str], Tuple[float, List[str]]] = {}
 
 
 def load_ide_keys() -> Dict[str, str]:
-    """Load non-empty string values saved via the IDE Cloud LLM API Keys dialog."""
-    if not API_KEYS_FILE.exists():
-        return {}
+    """Load API keys from unified ~/.archon SecretStore and legacy IDE keys file."""
+    merged: Dict[str, str] = {}
     try:
-        data = json.loads(API_KEYS_FILE.read_text(encoding="utf-8"))
-        return {k: str(v).strip() for k, v in data.items() if isinstance(v, str) and v.strip()}
+        from conformance.platform_config import legacy_keys_snapshot
+
+        for k, v in legacy_keys_snapshot().items():
+            if isinstance(v, str) and v.strip():
+                merged[k] = v.strip()
     except Exception:
-        return {}
+        pass
+    if API_KEYS_FILE.exists():
+        try:
+            data = json.loads(API_KEYS_FILE.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                for k, v in data.items():
+                    if k not in merged and isinstance(v, str) and v.strip():
+                        merged[k] = v.strip()
+        except Exception:
+            pass
+    return merged
 
 
 def normalize_freellmapi_url(raw: Optional[str] = None) -> str:

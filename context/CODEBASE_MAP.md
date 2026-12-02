@@ -17,6 +17,9 @@ File-by-file navigation index for Archon on branch `main`. Update this file when
 - [conformance/assessor_agent.py](file:///home/zelvis/Projects/Archon/conformance/assessor_agent.py) — AI violation assessment & remediation explanation generator.
 - [conformance/kev_classifier.py](file:///home/zelvis/Projects/Archon/conformance/kev_classifier.py) — Kev-9B classifier client raising `KevUnavailableError` and accepting `fallback_fn` to avoid import cycles.
 - [conformance/jenkins.py](file:///home/zelvis/Projects/Archon/conformance/jenkins.py) — Shared Jenkins auto-trigger helper (`should_auto_trigger_jenkins`, `trigger_jenkins_build`, `auto_trigger_jenkins_after_audit`, `auto_trigger_jenkins_async`).
+- [conformance/platform_config.py](file:///home/zelvis/Projects/Archon/conformance/platform_config.py) — Unified `~/.archon/config.toml` + per-project `.archon/config.toml` loader/saver, `SecretStore` (OS keyring + `0o600` credentials), `LocalEndpointConfig`, and `WorkspaceSession` (`<workspace>/.archon/session.json`).
+- [conformance/llm_gateway.py](file:///home/zelvis/Projects/Archon/conformance/llm_gateway.py) — Unified Cloud + Local (Ollama, LM Studio, OpenAI-compatible) model discovery, dual native-tool/XML `complete_agent_step()`, and streaming chat gateway.
+- [conformance/agent_harness.py](file:///home/zelvis/Projects/Archon/conformance/agent_harness.py) — Shared coding agent harness (`list_files`, `read_file`, `write_file`, `edit_file`, `search_symbols`, `run_command`, `check_architecture`), 3-tier `SEARCH/REPLACE` + XML parser, live AST conformance guard, and undo checkpoints.
 - [conformance/visualize.py](file:///home/zelvis/Projects/Archon/conformance/visualize.py) — Interactive vis-network HTML audit report renderer.
 - [conformance/fixtures/](file:///home/zelvis/Projects/Archon/conformance/fixtures) — Canonical ruleset JSON contracts: `archon_architecture.json`, `clean_architecture.json`, `layered_architecture.json`, `mvc_architecture.json`.
 
@@ -43,16 +46,19 @@ File-by-file navigation index for Archon on branch `main`. Update this file when
 - [conformance/tests/test_self_architecture.py](file:///home/zelvis/Projects/Archon/conformance/tests/test_self_architecture.py) — Regression tests for self-architecture ruleset and non-circular module boundaries.
 
 ### `cli/` — Archon CLI & Local Runner
-- [cli/main.py](file:///home/zelvis/Projects/Archon/cli/main.py) — Click CLI entrypoint (`archon` -> `cli.main:cli`): `check`, `self-check`, `runner`, `tui`, CI commands.
-- [cli/tui.py](file:///home/zelvis/Projects/Archon/cli/tui.py) — Interactive Rich/Textual terminal interface.
+- [cli/main.py](file:///home/zelvis/Projects/Archon/cli/main.py) — Click CLI entrypoint (`archon` -> `cli.main:cli`): `check`, `self-check`, `ui`, `models`, `cli`, `runner`, `tui`, CI commands.
+- [cli/tui.py](file:///home/zelvis/Projects/Archon/cli/tui.py) — Standalone interactive terminal agent streaming directly via `llm_gateway` with `.archon/session.json` sync.
+- [cli/ui_server.py](file:///home/zelvis/Projects/Archon/cli/ui_server.py) — Single-port native Web UI + Orchestrator + Conformance + ArcGen + `/pty` shell server (`archon ui`).
+- [cli/models_cmd.py](file:///home/zelvis/Projects/Archon/cli/models_cmd.py) — `archon models` CLI and TUI menu for cloud keys, local servers, active model, and roles.
 - [cli/approval_gate.py](file:///home/zelvis/Projects/Archon/cli/approval_gate.py) — Jenkins/CI human approval polling gate.
 - [cli/heal_ci.py](file:///home/zelvis/Projects/Archon/cli/heal_ci.py) — CI violation healing helper.
 - [cli/runner/server.py](file:///home/zelvis/Projects/Archon/cli/runner/server.py) — Local aiohttp WebSocket PTY & GitHub token bridge (`127.0.0.1:7337`).
 - [cli/runner/pty_session.py](file:///home/zelvis/Projects/Archon/cli/runner/pty_session.py) — PTY child shell lifecycle manager.
 - [cli/runner/token_store.py](file:///home/zelvis/Projects/Archon/cli/runner/token_store.py) — Keyring / `~/.archon` token persistence.
-- [cli/tests/](file:///home/zelvis/Projects/Archon/cli/tests) — Tests: `test_ci_heal.py`, `test_runner.py`, `test_tui.py`.
+- [cli/tests/](file:///home/zelvis/Projects/Archon/cli/tests) — Tests: `test_ci_heal.py`, `test_platform_milestone1.py`, `test_platform_milestone2.py`, `test_runner.py`, `test_tui.py`.
 
 ### `docs/`
+- [docs/PLATFORM_ARCHITECTURE.md](file:///home/zelvis/Projects/Archon/docs/PLATFORM_ARCHITECTURE.md) — Target local-first platform design decisions and 4-milestone roadmap.
 - [docs/cli_commands.md](file:///home/zelvis/Projects/Archon/docs/cli_commands.md) — CLI flag & subcommand reference.
 
 ---

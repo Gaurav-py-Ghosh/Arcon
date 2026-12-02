@@ -28,11 +28,17 @@ export function AgentChat() {
     handleAddContextFile,
     handleApplyCodeToEditor,
     handleApplyDiff,
+    handleAcceptTurnPatches,
     handleCreateAndOpenFile,
+    handleCyclePermissionMode,
+    handleRejectTurnPatches,
     handleRemoveContextFile,
+    handleRunTerminalCommand,
     handleSendAgentMessage,
+    handleUndoAgentTurn,
     includeFileContext,
     openTabs,
+    permissionMode,
     revertAgentEdit,
     rightPanelTab,
     setRightPanelTab,
@@ -91,7 +97,7 @@ export function AgentChat() {
             }`}
           >
             <Icons.ArchonAI />
-            <span>API Copilot</span>
+            <span>Agent</span>
           </button>
           <button
             onClick={() => setRightPanelTab('conformance')}
@@ -131,16 +137,24 @@ export function AgentChat() {
 
           <div className="flex items-center gap-1.5 flex-shrink-0">
             <button
-              onClick={() => setAutoApplyEdits(!autoApplyEdits)}
-              title="Toggle automatic application of AI code edits directly to active file"
+              onClick={() => handleCyclePermissionMode()}
+              title="Cycle permission mode (Shift+Tab): Ask Approval → Auto-Edit → Full Auto"
               className={`px-2 py-0.5 rounded-control text-xs font-mono transition-all flex items-center gap-1 cursor-pointer border whitespace-nowrap ${
-                autoApplyEdits
-                  ? 'bg-accent/20 text-accent-fg border-accent/40 font-bold'
-                  : 'bg-raised text-fg-subtle border-line hover:text-fg-muted'
+                permissionMode === 'full_auto'
+                  ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 font-bold'
+                  : permissionMode === 'auto_edit'
+                    ? 'bg-accent/20 text-accent-fg border-accent/40 font-bold'
+                    : 'bg-raised text-fg-subtle border-line hover:text-fg-muted'
               }`}
             >
               <Icons.Sparkles />
-              <span>Auto-Apply: {autoApplyEdits ? 'ON' : 'OFF'}</span>
+              <span>
+                {permissionMode === 'full_auto'
+                  ? 'Full Auto'
+                  : permissionMode === 'auto_edit'
+                    ? 'Auto-Edit'
+                    : 'Ask Approval'}
+              </span>
             </button>
 
             <button
@@ -365,6 +379,21 @@ export function AgentChat() {
                   ))}
                 </div>
               )}
+              {msg.toolSteps && msg.toolSteps.length > 0 && (
+                <details className="mb-2 text-[11px] font-mono text-fg-subtle bg-canvas/60 border border-line-subtle rounded-control px-2 py-1">
+                  <summary className="cursor-pointer select-none">
+                    Agent steps ({msg.toolSteps.length})
+                  </summary>
+                  <ul className="mt-1 space-y-0.5">
+                    {msg.toolSteps.map((st, idx) => (
+                      <li key={idx} className={st.ok === false ? 'text-warning-fg' : 'text-fg-muted'}>
+                        ↳ {st.summary}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+
               {msg.content ? (
                 <FormattedMarkdown
                   content={msg.content}
@@ -381,6 +410,73 @@ export function AgentChat() {
               ) : msg.stopped ? (
                 <p className="text-sm text-fg-subtle">Stopped before the agent replied. Use Retry to ask again.</p>
               ) : null}
+
+              {msg.agentTurn && (msg.agentTurn.patches.length > 0 || (msg.agentTurn.proposed_commands && msg.agentTurn.proposed_commands.length > 0)) && (
+                <div className="mt-2.5 pt-2 border-t border-line-subtle space-y-2 text-xs font-mono">
+                  {msg.agentTurn.patches.length > 0 && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 bg-canvas/80 px-2.5 py-1.5 rounded-control border border-line">
+                      <span className="text-fg-soft truncate">
+                        {msg.agentTurn.undone
+                          ? `Reverted ${msg.agentTurn.patches.length} file(s)`
+                          : msg.agentTurn.rejected
+                            ? `Rejected ${msg.agentTurn.patches.length} file(s)`
+                            : msg.agentTurn.applied
+                              ? `Applied ${msg.agentTurn.patches.map(p => p.name).join(', ')}`
+                              : `Proposed edits: ${msg.agentTurn.patches.map(p => p.name).join(', ')}`}
+                      </span>
+                      {!msg.agentTurn.undone && !msg.agentTurn.rejected && (
+                        <div className="flex items-center gap-1.5">
+                          {msg.agentTurn.applied ? (
+                            <button
+                              onClick={() => handleUndoAgentTurn(msg.id, msg.agentTurn?.undo_id)}
+                              className="px-2 py-0.5 rounded-control border border-warning/40 text-warning-fg hover:bg-warning/15 cursor-pointer"
+                            >
+                              ↩ Undo Turn
+                            </button>
+                          ) : (
+                            <>
+                              <button
+                                onClick={() => handleAcceptTurnPatches(msg.id)}
+                                className="px-2 py-0.5 rounded-control bg-accent-strong hover:bg-accent-hover text-white cursor-pointer"
+                              >
+                                ✓ Accept All
+                              </button>
+                              <button
+                                onClick={() => handleRejectTurnPatches(msg.id)}
+                                className="px-2 py-0.5 rounded-control border border-danger/40 text-danger-fg hover:bg-danger/15 cursor-pointer"
+                              >
+                                Reject
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {msg.agentTurn.proposed_commands && msg.agentTurn.proposed_commands.length > 0 && (
+                    <div className="space-y-1">
+                      {msg.agentTurn.proposed_commands.map((c, idx) => (
+                        <div key={idx} className="flex items-center justify-between gap-2 bg-canvas/80 px-2.5 py-1 rounded-control border border-line">
+                          <code className="text-[11px] text-fg-soft truncate">$ {c.command}</code>
+                          {c.executed ? (
+                            <span className={c.exit_code === 0 ? 'text-success' : 'text-warning-fg'}>
+                              exit {c.exit_code ?? 0}
+                            </span>
+                          ) : (
+                            <button
+                              onClick={() => handleRunTerminalCommand(c.command)}
+                              className="px-2 py-0.5 rounded-control border border-accent/40 text-accent-fg hover:bg-accent/15 cursor-pointer flex-shrink-0"
+                            >
+                              ▶ Run
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           ))}
 
@@ -455,6 +551,11 @@ export function AgentChat() {
               value={agentInput}
               onChange={(e) => setAgentInput(e.target.value)}
               onKeyDown={(e) => {
+                if (e.key === 'Tab' && e.shiftKey) {
+                  e.preventDefault();
+                  handleCyclePermissionMode();
+                  return;
+                }
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault();
                   handleSendAgentMessage();

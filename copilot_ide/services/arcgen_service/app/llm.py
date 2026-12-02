@@ -317,6 +317,36 @@ class GroqClient(BaseLLMClient):
         self.endpoint = "https://api.groq.com/openai/v1/chat/completions"
         self.models_endpoint = "https://api.groq.com/openai/v1/models"
 
+
+class OpenAICompatibleClient(GroqClient):
+    """OpenAI-compatible client supporting LM Studio, vLLM, OpenAI, and OpenRouter without requiring keys locally."""
+
+    def __init__(
+        self,
+        base_url: str,
+        model: str,
+        api_key: Optional[str] = None,
+        provider_name: str = "openai_compat",
+    ):
+        clean_base = base_url.rstrip("/")
+        self.api_key = (api_key or "").strip()
+        self.model = model
+        self.active_model = model
+        self.provider_name = provider_name
+        self.endpoint = f"{clean_base}/chat/completions"
+        self.models_endpoint = f"{clean_base}/models"
+
+    def _next_fallback_model(self, current_model: str, exclude: Optional[set[str]] = None) -> Optional[str]:
+        return None
+
+    def is_available(self) -> bool:
+        try:
+            headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
+            r = requests.get(self.models_endpoint, headers=headers, timeout=5)
+            return r.status_code == 200
+        except Exception:
+            return False
+
     def is_available(self) -> bool:
         """Check if Groq API endpoint responds with the given credentials."""
         try:
@@ -460,10 +490,9 @@ class GroqClient(BaseLLMClient):
                 except Exception:
                     logger.debug("on_event callback failed", exc_info=True)
 
-        headers = {
-            "Authorization": f"Bearer {self.api_key}",
-            "Content-Type": "application/json",
-        }
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
         messages: List[Dict[str, Any]] = [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
@@ -577,10 +606,9 @@ class GroqClient(BaseLLMClient):
         if "json" not in sys_p.lower():
             sys_p += "\nYou must format your entire response as a valid JSON object."
 
-        headers = {
-            "Authorization": f"Bearer {self.api_key}",
-            "Content-Type": "application/json",
-        }
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
         payload: Dict[str, Any] = {
             "model": self.active_model,
             "messages": [
@@ -1022,6 +1050,36 @@ def get_llm_client(
         client = build_client(selected_provider, model=model, settings=s)
         logger.info(f"Initialized {type(client).__name__} (model: {getattr(client, 'model', '?')})")
         return client
+
+    try:
+        from conformance.llm_gateway import resolve_model_spec
+        from conformance.platform_config import load_platform_config
+
+        cfg = load_platform_config()
+        pref = (cfg.roles.get("architect") or "").strip() or (
+            cfg.active_model if cfg.active_model and cfg.active_model != "auto" else ""
+        )
+        if pref and not model:
+            spec = resolve_model_spec(pref, role="architect")
+            kind = spec["kind"]
+            if kind == "omnikey" and spec["api_key"]:
+                return OmniKeyClient(api_key=spec["api_key"], base_url=spec["base_url"] or None, model=spec["model"])
+            if kind == "groq" and spec["api_key"]:
+                return GroqClient(api_key=spec["api_key"], model=spec["model"])
+            if kind == "ollama":
+                return OllamaClient(host=spec["base_url"] or None, model=spec["model"])
+            if kind in ("openai_compat", "openrouter", "openai") and (not spec["requires_key"] or spec["api_key"]):
+                compat_base = "https://api.openai.com/v1" if kind == "openai" else (
+                    "https://openrouter.ai/api/v1" if kind == "openrouter" else spec["base_url"]
+                )
+                return OpenAICompatibleClient(
+                    base_url=compat_base,
+                    model=spec["model"],
+                    api_key=spec["api_key"],
+                    provider_name=spec["provider"],
+                )
+    except Exception:
+        pass
 
     tier_clients: List[BaseLLMClient] = []
     for p in llm_settings.KEY_PROVIDERS:

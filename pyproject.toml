@@ -10,9 +10,15 @@ readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
     "click>=8.0",
+    "fastapi>=0.110.0",
+    "httpx>=0.27.0",
     "networkx>=3.0",
     "pydantic>=2.0",
     "python-dotenv>=1.0",
+    "python-multipart>=0.0.9",
+    "pyyaml>=6.0.1",
+    "requests>=2.31.0",
+    "uvicorn>=0.27.0",
     "langchain-core>=0.3.0",
     "langchain-groq>=0.2.0",
     "langchain-openai>=0.2.0",
@@ -24,7 +30,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# `archon` with no arguments: local terminal + GitHub token store for the IDE
+# Local PTY shell + OS keychain backend
 runner = [
     "aiohttp>=3.9",
     "keyring>=24",
@@ -35,6 +41,7 @@ runner = [
 archon = "cli.main:cli"
 
 [tool.setuptools]
+include-package-data = true
 packages = ["cli", "cli.runner", "conformance", "conformance.studio", "conformance.healing"]
 
 [tool.setuptools.package-data]

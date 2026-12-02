@@ -5,7 +5,23 @@
  * shell and the token lives only in memory for the tab.
  */
 
-export const RUNNER_URL = (process.env.NEXT_PUBLIC_RUNNER_URL || 'http://127.0.0.1:7337').replace(/\/+$/, '');
+function resolveRunnerUrl(): string {
+  const configured = process.env.NEXT_PUBLIC_RUNNER_URL;
+  if (configured && configured.trim() !== '') {
+    return configured.trim().replace(/\/+$/, '');
+  }
+  if (typeof window !== 'undefined') {
+    const host = window.location.hostname;
+    const port = window.location.port;
+    const isLoopback = host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
+    if (isLoopback && port && port !== '3000') {
+      return window.location.origin;
+    }
+  }
+  return 'http://127.0.0.1:7337';
+}
+
+export const RUNNER_URL = resolveRunnerUrl();
 
 export interface RunnerInfo {
   runner: 'archon';
@@ -13,6 +29,7 @@ export interface RunnerInfo {
   cwd: string;
   shell: string;
   platform: string;
+  eval_mode?: boolean;
   github: { connected: boolean; login: string | null };
 }
 

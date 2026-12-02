@@ -34,7 +34,7 @@ function VSCodeAgentIDE(props: IdeProps) {
   const editor = useEditorActions(base);
   const project = useProjectActions({ ...base, ...apiKeys, ...editor });
   const terminal = useTerminalActions(base);
-  const agent = useAgentChat({ ...base, ...editor });
+  const agent = useAgentChat({ ...base, ...editor, ...project, ...terminal });
   const ide: Ide = { ...base, ...apiKeys, ...editor, ...project, ...terminal, ...agent };
 
   const {

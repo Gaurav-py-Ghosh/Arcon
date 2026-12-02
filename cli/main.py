@@ -522,6 +522,41 @@ def tui_command():
     launch_interactive_cli()
 
 
+@cli.command("cli")
+def cli_alias_command():
+    """Launch the standalone interactive Archon CLI agent on the current folder."""
+    from cli.tui import launch_interactive_cli
+    launch_interactive_cli()
+
+
+@cli.command("ui")
+@click.argument("target", required=False, default=".")
+@click.option("--port", "-p", type=int, default=8420, show_default=True, help="Port on 127.0.0.1 for the single-port Archon UI + API.")
+@click.option("--eval", "eval_mode", is_flag=True, help="Expose Ask (RAG) and Evaluation tabs in the Web UI.")
+@click.option("--dev", "dev_mode", is_flag=True, help="Run Next.js dev server (:3000) with hot reload alongside native API.")
+@click.option("--no-open", is_flag=True, help="Start server without opening a browser tab.")
+def ui_command(target: str, port: int, eval_mode: bool, dev_mode: bool, no_open: bool):
+    """Boot the native single-port Archon Web Studio & Editor on a project folder (zero Docker)."""
+    from pathlib import Path
+    from cli.ui_server import serve_ui
+
+    ws = Path(target).expanduser().resolve()
+    if not ws.is_dir():
+        raise click.ClickException(f"Target folder does not exist: {ws}")
+    serve_ui(
+        workspace=ws,
+        port=port,
+        eval_mode=eval_mode,
+        dev_mode=dev_mode,
+        open_browser=not no_open,
+        echo=click.echo,
+    )
+
+
+from cli.models_cmd import models_group  # noqa: E402
+cli.add_command(models_group)
+
+
 @cli.command("heal")
 @click.argument("target", required=False, default=".")
 @click.option("--rules", "-b", default="clean", show_default=True, help="Blueprint preset ('clean', 'archon', 'mvc', 'layered') or ruleset JSON path.")

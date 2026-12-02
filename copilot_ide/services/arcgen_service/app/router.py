@@ -33,9 +33,6 @@ from app.phase_a.elicitation_agent import ElicitationAgent, QuestionItem
 from app.generator import generate_architecture_from_srs
 from app.phase_b.normalizer import normalize_srs
 from app.llm import get_llm_client, BaseLLMClient
-from app.jury.pipeline import JuryRun
-from app.jury.panel import AdkJuryPanel, AdkOllamaPanel
-from app.jury.models import load_rubric
 from app import jobs
 
 logger = logging.getLogger(__name__)
@@ -466,7 +463,20 @@ def _start_job(req: GenerateArchitectureRequest) -> jobs.Job:
 
     def work() -> None:
         try:
-            if req.jury:
+            use_jury = bool(req.jury)
+            if use_jury:
+                try:
+                    from app.jury.pipeline import JuryRun
+                    from app.jury.panel import AdkJuryPanel
+                    from app.jury.models import load_rubric
+                except ImportError:
+                    job.emit({
+                        "type": "stage",
+                        "message": "ADK Bias Jury unavailable in native mode; running direct architecture synthesis",
+                    })
+                    use_jury = False
+
+            if use_jury:
                 is_cloud = _is_cloud_selected(client)
                 api_keys = _get_active_api_keys(client)
                 from app import llm_settings

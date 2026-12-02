@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import json as json_module
 from typing import List, Optional
 
 import httpx
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from ..config import DEFAULT_MODEL, RAG_SERVICE_URL, get_ollama_url
 from ..services.context_suggester import suggest_context_files
@@ -51,6 +52,25 @@ class AgentChatRequest(BaseModel):
     context_files: Optional[List[ContextFile]] = None
     model: str = DEFAULT_MODEL
     temperature: Optional[float] = 0.2
+    permission_mode: Optional[str] = None
+    use_harness: bool = True
+
+
+class ApplyBatchPatchItem(BaseModel):
+    path: str
+    after: str
+    before: str = ""
+    operation: str = "modify"
+    summary: str = ""
+
+
+class ApplyBatchRequest(BaseModel):
+    patches: List[ApplyBatchPatchItem] = Field(default_factory=list)
+    summary: str = ""
+
+
+class UndoTurnRequest(BaseModel):
+    undo_id: Optional[str] = None
 
 
 class SuggestFilesRequest(BaseModel):
@@ -155,6 +175,86 @@ async def agent_chat(req: AgentChatRequest):
             flow_result = tracer.trace_flow(latest_user_msg)
         except Exception as e:
             print(f"Warning: FlowTracer execution error: {e}")
+
+    active_root = get_active_workspace_root()
+    if req.use_harness and not is_greeting:
+        resolved_context_files = []
+        for cf in req.context_files or []:
+            c_text = (cf.content or "").strip()
+            if not c_text:
+                try:
+                    fpath = resolve_file_or_workspace_path(cf.path)
+                    if fpath.is_file():
+                        c_text = fpath.read_text(encoding="utf-8", errors="replace")
+                except Exception:
+                    pass
+            resolved_context_files.append({"path": cf.path, "content": c_text})
+
+        async def harness_stream():
+            if rag_sources_list:
+                yield f"data: {json_module.dumps({'rag_sources': rag_sources_list})}\n\n"
+            if flow_result.get("flow_node_ids"):
+                yield f"data: {json_module.dumps({'flow_sequence': flow_result['flow_node_ids'], 'flow_steps': flow_result['steps']})}\n\n"
+
+            from conformance.agent_harness import run_agent_turn
+            from conformance.platform_config import load_platform_config, load_workspace_session
+
+            cfg = load_platform_config(workspace=active_root)
+            sess = load_workspace_session(active_root)
+            mode = (req.permission_mode or sess.permission_mode or cfg.permission_mode or "approval").strip()
+            blueprint = sess.blueprint or "clean"
+            combined_rag = rag_context
+            if flow_result.get("markdown_trace"):
+                combined_rag = f"{flow_result['markdown_trace']}\n\n{combined_rag}".strip()
+
+            ev_queue: asyncio.Queue = asyncio.Queue()
+
+            def on_event(ev: dict) -> None:
+                ev_queue.put_nowait({"tool_event": ev})
+
+            async def _runner():
+                try:
+                    res = await run_agent_turn(
+                        workspace=active_root,
+                        messages=[{"role": m.role, "content": m.content} for m in req.messages],
+                        model_spec=req.model,
+                        permission_mode=mode,
+                        blueprint=blueprint,
+                        active_file_path=req.active_file_path,
+                        active_file_content=req.active_file_content,
+                        context_files=resolved_context_files,
+                        rag_context=combined_rag,
+                        on_event=on_event,
+                    )
+                    await ev_queue.put({"result": res})
+                except Exception as exc:
+                    await ev_queue.put({"fatal": str(exc)})
+
+            task = asyncio.create_task(_runner())
+            try:
+                while True:
+                    item = await ev_queue.get()
+                    if "tool_event" in item:
+                        yield f"data: {json_module.dumps({'tool_event': item['tool_event']})}\n\n"
+                        continue
+                    if "fatal" in item:
+                        yield f"data: {json_module.dumps({'error': item['fatal']})}\n\n"
+                        break
+                    res = item["result"]
+                    if res.error:
+                        yield f"data: {json_module.dumps({'error': res.error})}\n\n"
+                        break
+                    reply_text = res.reply or ""
+                    for pos in range(0, len(reply_text), 240):
+                        yield f"data: {json_module.dumps({'token': reply_text[pos:pos + 240]})}\n\n"
+                    yield f"data: {json_module.dumps({'agent_turn': res.model_dump(mode='json')})}\n\n"
+                    yield f"data: {json_module.dumps({'done': True})}\n\n"
+                    break
+            finally:
+                if not task.done():
+                    task.cancel()
+
+        return StreamingResponse(harness_stream(), media_type="text/event-stream")
 
     system_prompt = """You are Archon Agent, an elite AI pair programmer and software architect embedded directly into the developer's IDE.
 You write clean, modular, production-ready code with rigorous adherence to best practices.
@@ -272,28 +372,67 @@ You write clean, modular, production-ready code with rigorous adherence to best 
         ok_key, ok_url, ok_model, _ = _get_omnikey_config(keys)
         groq_key, _ = _get_groq_key(keys)
 
+        local_compat_url = ""
+        local_compat_key = ""
+        local_compat_label = ""
+        ollama_base_url = get_ollama_url()
+        active_ws = get_active_workspace_root()
+        try:
+            from conformance.platform_config import SecretStore, load_platform_config, normalize_runtime_url
+
+            plat_cfg = load_platform_config(workspace=active_ws)
+            if "ollama" in plat_cfg.local_endpoints and plat_cfg.local_endpoints["ollama"].base_url:
+                ollama_base_url = normalize_runtime_url(plat_cfg.local_endpoints["ollama"].base_url)
+        except Exception:
+            plat_cfg = None
+
         cloud_provider = None
         cloud_model = req.model
-        if req.model.startswith("freellmapi:"):
-            cloud_provider = "freellmapi"
-            cloud_model = req.model.split(":", 1)[1].strip() or fl_model
-        elif req.model.startswith("omnikey:"):
-            cloud_provider = "omnikey"
-            cloud_model = req.model.split(":", 1)[1].strip() or ok_model
-        elif req.model.startswith("groq:"):
-            cloud_provider = "groq"
-            cloud_model = req.model.split(":", 1)[1].strip() or "openai/gpt-oss-120b"
-        else:
-            for provider, models in CLOUD_MODELS.items():
-                if req.model in models:
-                    cloud_provider = provider
-                    break
-            if not cloud_provider and req.model in _GROQ_LIVE_MODELS:
-                cloud_provider = "groq"
-            elif not cloud_provider and req.model.startswith("gemini-"):
-                cloud_provider = "gemini"
+        if ":" in req.model and plat_cfg is not None:
+            pref, rest_m = req.model.split(":", 1)
+            pref_low = pref.strip().lower()
+            if pref_low in plat_cfg.local_endpoints:
+                ep = plat_cfg.local_endpoints[pref_low]
+                if ep.kind == "openai_compat":
+                    from conformance.platform_config import SecretStore, normalize_runtime_url
 
-        if cloud_provider == "freellmapi":
+                    cloud_provider = "local_openai_compat"
+                    cloud_model = rest_m.strip() or ep.default_model or "default"
+                    local_compat_url = f"{normalize_runtime_url(ep.base_url, '/v1')}/chat/completions"
+                    local_compat_key, _ = SecretStore().get_key(f"local:{pref_low}")
+                    local_compat_label = ep.name
+                elif ep.kind == "ollama":
+                    from conformance.platform_config import normalize_runtime_url
+
+                    ollama_base_url = normalize_runtime_url(ep.base_url)
+                    cloud_model = rest_m.strip() or ep.default_model or "gemma3:4b"
+
+        if cloud_provider is None:
+            if req.model.startswith("freellmapi:"):
+                cloud_provider = "freellmapi"
+                cloud_model = req.model.split(":", 1)[1].strip() or fl_model
+            elif req.model.startswith("omnikey:"):
+                cloud_provider = "omnikey"
+                cloud_model = req.model.split(":", 1)[1].strip() or ok_model
+            elif req.model.startswith("openrouter:"):
+                cloud_provider = "openrouter"
+                cloud_model = req.model.split(":", 1)[1].strip() or "qwen/qwen3-coder:free"
+            elif req.model.startswith("groq:"):
+                cloud_provider = "groq"
+                cloud_model = req.model.split(":", 1)[1].strip() or "openai/gpt-oss-120b"
+            else:
+                for provider, models in CLOUD_MODELS.items():
+                    if req.model in models:
+                        cloud_provider = provider
+                        break
+                if not cloud_provider and req.model in _GROQ_LIVE_MODELS:
+                    cloud_provider = "groq"
+                elif not cloud_provider and req.model.startswith("gemini-"):
+                    cloud_provider = "gemini"
+
+        if cloud_provider == "local_openai_compat":
+            active_key = "__local__"
+        elif cloud_provider == "freellmapi":
             active_key = fl_key
         elif cloud_provider == "omnikey":
             active_key = ok_key
@@ -303,13 +442,22 @@ You write clean, modular, production-ready code with rigorous adherence to best 
             active_key = keys.get(cloud_provider) if cloud_provider else None
 
         if cloud_provider and active_key:
-            api_key = active_key
+            api_key = "" if cloud_provider == "local_openai_compat" else active_key
             try:
-                if cloud_provider in ("openai", "groq", "freellmapi"):
-                    if cloud_provider == "freellmapi":
+                if cloud_provider in ("openai", "groq", "openrouter", "freellmapi", "local_openai_compat"):
+                    if cloud_provider == "local_openai_compat":
+                        endpoint = local_compat_url
+                        api_key = local_compat_key
+                        label = local_compat_label
+                        timeout_s = 120.0
+                    elif cloud_provider == "freellmapi":
                         endpoint = f"{fl_url}/chat/completions"
                         label = "FreeLLMAPI"
                         timeout_s = 90.0
+                    elif cloud_provider == "openrouter":
+                        endpoint = "https://openrouter.ai/api/v1/chat/completions"
+                        label = "OpenRouter"
+                        timeout_s = 60.0
                     elif cloud_provider == "groq":
                         endpoint = "https://api.groq.com/openai/v1/chat/completions"
                         label = "Groq"
@@ -503,9 +651,9 @@ You write clean, modular, production-ready code with rigorous adherence to best 
                 try:
                     async with client.stream(
                         "POST",
-                        f"{get_ollama_url()}/api/chat",
+                        f"{ollama_base_url}/api/chat",
                         json={
-                            "model": req.model,
+                            "model": cloud_model,
                             "messages": ollama_messages,
                             "stream": True,
                             "options": {"temperature": req.temperature or 0.2},
@@ -551,3 +699,51 @@ def apply_agent_edit(req: FileContentRequest):
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/apply-batch")
+def apply_agent_batch(req: ApplyBatchRequest):
+    """Apply a batch of harness file patches and record a reversible undo checkpoint."""
+    from pathlib import Path
+    from conformance.agent_harness import FilePatch, apply_patches_with_undo, resolve_contained_path
+
+    active_root = get_active_workspace_root()
+    if not req.patches:
+        return {"status": "noop", "undo_id": None, "applied_files": []}
+
+    file_patches: list[FilePatch] = []
+    for item in req.patches:
+        try:
+            full, rel = resolve_contained_path(active_root, item.path)
+        except ValueError as exc:
+            raise HTTPException(status_code=403, detail=str(exc))
+        op = "create" if (item.operation == "create" or not full.is_file()) else "modify"
+        file_patches.append(
+            FilePatch(
+                path=rel,
+                name=Path(rel).name,
+                operation=op,
+                before=item.before,
+                after=item.after,
+                summary=item.summary or "Applied patch",
+            )
+        )
+
+    cp = apply_patches_with_undo(active_root, file_patches, summary=req.summary)
+    return {
+        "status": "applied",
+        "undo_id": cp.id if cp else None,
+        "applied_files": [p.path for p in file_patches],
+    }
+
+
+@router.post("/undo")
+def undo_agent_turn_route(req: UndoTurnRequest):
+    """Revert the latest (or specified) agent edit checkpoint on disk."""
+    from conformance.agent_harness import undo_last_turn
+
+    active_root = get_active_workspace_root()
+    cp = undo_last_turn(active_root, checkpoint_id=req.undo_id)
+    if cp is None:
+        raise HTTPException(status_code=404, detail="Nothing to undo on this workspace.")
+    return {"status": "reverted", "checkpoint": cp.model_dump(mode="json")}

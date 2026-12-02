@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
+    "build:static": "ARCHON_STATIC_EXPORT=1 next build",
     "start": "next start",
     "lint": "eslint",
     "test": "node --test \"src/**/*.test.mjs\""

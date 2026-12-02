@@ -1,5 +1,5 @@
 "use client";
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Link, { useLinkStatus } from 'next/link';
 import { usePathname } from 'next/navigation';
@@ -8,15 +8,19 @@ import { Icons } from '../components/ui/Icons';
 import { ServiceStatus } from './ServiceStatus';
 import { usePaletteShortcut } from './CommandPalette';
 import { useOpenCommandPalette } from '../components/workspace/commandsContext';
+import { useRunner } from '../components/workspace/useRunner';
 
 const APP_VERSION = 'v1.0';
 
-const STUDIOS = [
-  { href: '/ask', label: 'Ask', Icon: Icons.Bolt, activeClass: 'bg-selected text-accent-fg border border-accent/30 shadow-md' },
-  { href: '/ide', label: 'IDE', Icon: Icons.ArchonAI, activeClass: 'bg-selected text-accent-fg border border-accent/30 shadow-md' },
-  { href: '/evaluation', label: 'Evaluation', Icon: Icons.Chart, activeClass: 'bg-selected text-success-fg border border-success/40 shadow-md' },
+const CORE_STUDIOS = [
+  { href: '/ide', label: 'Editor', Icon: Icons.ArchonAI, activeClass: 'bg-selected text-accent-fg border border-accent/30 shadow-md' },
   { href: '/architect', label: 'Architect', Icon: Icons.Architecture, activeClass: 'bg-selected text-ai border border-[#8b5cf6]/40 shadow-md' },
   { href: '/conformance', label: 'Conformance', Icon: Icons.Conformance, activeClass: 'bg-[#1b1b1a] text-[#e8ff00] border border-[#e8ff00]/50 shadow-md' },
+];
+
+const EVAL_STUDIOS = [
+  { href: '/ask', label: 'Ask', Icon: Icons.Bolt, activeClass: 'bg-selected text-accent-fg border border-accent/30 shadow-md' },
+  { href: '/evaluation', label: 'Evaluation', Icon: Icons.Chart, activeClass: 'bg-selected text-success-fg border border-success/40 shadow-md' },
 ];
 
 /* While a tab's navigation is blocked (in dev: the route compiling), cover the page with the loading
@@ -35,23 +39,39 @@ export function StudioHeader() {
   const pathname = usePathname();
   const openPalette = useOpenCommandPalette();
   const shortcut = usePaletteShortcut();
+  const runner = useRunner();
+  const [evalParam, setEvalParam] = useState(false);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      setEvalParam(window.location.search.includes('eval=1'));
+    }
+  }, [pathname]);
+
+  const showEvalStudios =
+    evalParam ||
+    pathname.startsWith('/ask') ||
+    pathname.startsWith('/evaluation') ||
+    (runner.status === 'online' && Boolean(runner.info.eval_mode));
+
+  const studios = showEvalStudios ? [...CORE_STUDIOS, ...EVAL_STUDIOS] : CORE_STUDIOS;
 
   return (
     <header className="border-b border-line-subtle bg-canvas/95 backdrop-blur-md sticky top-0 z-50 select-none">
       <div className="max-w-[1400px] mx-auto px-3 sm:px-6 h-[56px] flex items-center justify-between gap-2">
 
-        <Link href="/ask" className="flex items-center gap-3">
+        <Link href="/ide" className="flex items-center gap-3">
           <div className="w-8 h-8 rounded-panel bg-raised border border-line flex items-center justify-center p-1.5">
             <img src="/aionlabs.svg" alt="" className="w-full h-full object-contain" />
           </div>
           <span className="hidden lg:inline text-lg font-semibold text-fg tracking-tight">
-            Archon Copilot
+            Archon
           </span>
         </Link>
 
         {/* Center Studio Switcher */}
         <nav aria-label="Studios" className="flex items-center p-1 bg-surface border border-line rounded-panel shadow-inner gap-0.5 sm:gap-1 min-w-0">
-          {STUDIOS.map(({ href, label, Icon, activeClass }) => {
+          {studios.map(({ href, label, Icon, activeClass }) => {
             const active = pathname === href || pathname.startsWith(`${href}/`);
             return (
               <Link

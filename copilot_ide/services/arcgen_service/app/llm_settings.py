@@ -78,6 +78,14 @@ def api_key(provider: str, settings: Optional[LLMSettings] = None) -> Tuple[Opti
                 val = ""
             if val:
                 return val, "env"
+    try:
+        from conformance.platform_config import SecretStore
+
+        stored_key, src = SecretStore().get_key(provider)
+        if stored_key:
+            return stored_key, src or "platform"
+    except Exception:
+        pass
     return None, None
 
 

@@ -20,6 +20,42 @@ export interface RAGSource {
   text: string;
 }
 
+export type PermissionMode = 'approval' | 'auto_edit' | 'full_auto';
+
+export interface ToolStepItem {
+  tool: string;
+  summary: string;
+  ok?: boolean;
+}
+
+export interface AgentPatchItem {
+  path: string;
+  name: string;
+  operation: 'create' | 'modify';
+  before: string;
+  after: string;
+  summary: string;
+  unified_diff?: string;
+}
+
+export interface ProposedCommandItem {
+  command: string;
+  reason?: string;
+  executed?: boolean;
+  exit_code?: number | null;
+}
+
+export interface AgentTurnMeta {
+  patches: AgentPatchItem[];
+  applied: boolean;
+  permission_mode: string;
+  undo_id?: string | null;
+  proposed_commands?: ProposedCommandItem[];
+  conformance?: { score?: number; violations?: unknown[]; cycles?: unknown[] } | null;
+  undone?: boolean;
+  rejected?: boolean;
+}
+
 export interface AgentMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -28,6 +64,8 @@ export interface AgentMessage {
   status?: string;
   flowSequence?: string[];
   flowSteps?: FlowStep[];
+  toolSteps?: ToolStepItem[];
+  agentTurn?: AgentTurnMeta;
   /** Files sent with a user message: the open file (if included) and attached context files */
   context?: { path: string; name: string }[];
   /** The reply was stopped before it finished */

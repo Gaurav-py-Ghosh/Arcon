@@ -1,24 +1,13 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import { FeedbackProvider } from "./components/ui/Feedback";
-
-const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"],
-});
-
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
-});
 
 export const metadata: Metadata = {
   title: {
     default: "Archon Copilot",
     template: "%s · Archon Copilot",
   },
-  description: "Archon enterprise multi-service RAG retrieval engine and AI pair programmer workspace.",
+  description: "Archon local-first architecture generation, live conformance guard, and AI coding studio.",
   icons: {
     icon: "/aionlabs.svg",
     shortcut: "/aionlabs.svg",
@@ -28,10 +17,7 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html
-      lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
-    >
+    <html lang="en" className="h-full antialiased">
       <body className="min-h-full flex flex-col">
         <FeedbackProvider>{children}</FeedbackProvider>
       </body>

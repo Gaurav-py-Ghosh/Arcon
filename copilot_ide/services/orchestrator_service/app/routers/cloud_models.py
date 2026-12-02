@@ -72,7 +72,7 @@ def get_cloud_keys():
             "configured": bool(keys.get(provider)),
             "masked_key": _mask_key(str(keys.get(provider) or "")) if len(str(keys.get(provider) or "")) > 10 else "",
         }
-        for provider in ["openai", "anthropic", "gemini"]
+        for provider in ["openai", "anthropic", "gemini", "openrouter"]
     }
     providers["groq"] = {
         "configured": bool(groq_key),
@@ -170,21 +170,32 @@ def clear_cloud_key(req: ApiKeyClearRequest):
 
 @router.get("/api/models")
 async def get_models_extended():
-    """Return all available models: local Ollama + cloud providers with configured keys."""
-    local_models = []
-    async with httpx.AsyncClient(timeout=5.0) as client:
-        try:
-            response = await client.get(f"{get_ollama_url()}/api/tags")
-            if response.status_code == 200:
-                local_models = [m["name"] for m in response.json().get("models", [])]
-        except Exception:
-            local_models = ["gemma3:4b"]
+    """Return all available models: local Ollama/LM Studio/OpenAI-compat + configured cloud providers."""
+    platform_snapshot: dict = {}
+    local_models: list[str] = []
+    try:
+        from conformance.llm_gateway import discover_models
+        from ..services.workspace_paths import get_active_workspace_root
+
+        platform_snapshot = discover_models(workspace=get_active_workspace_root(), probe_live=True, timeout=1.5)
+        local_models = [m for m in platform_snapshot.get("local_models", []) if m]
+    except Exception:
+        async with httpx.AsyncClient(timeout=3.0) as client:
+            try:
+                response = await client.get(f"{get_ollama_url()}/api/tags")
+                if response.status_code == 200:
+                    local_models = [m["name"] for m in response.json().get("models", [])]
+            except Exception:
+                local_models = []
 
     keys = load_api_keys()
-    cloud_models_available = []
+    cloud_models_available: list[str] = []
     for provider, models in CLOUD_MODELS.items():
         if provider != "groq" and keys.get(provider):
-            cloud_models_available.extend(models)
+            for m in models:
+                tag = f"openrouter:{m}" if provider == "openrouter" else m
+                if tag not in cloud_models_available:
+                    cloud_models_available.append(tag)
 
     gemini_key = (keys.get("gemini") or "").strip()
     if gemini_key:
@@ -244,7 +255,19 @@ async def get_models_extended():
             ok_models.insert(0, custom_tag)
         cloud_models_available = ok_models + [m for m in cloud_models_available if m not in ok_models]
 
-    return {"models": local_models + cloud_models_available}
+    all_models = local_models + cloud_models_available
+    if not all_models:
+        all_models = ["gemma3:4b"]
+
+    active_model = platform_snapshot.get("active_model") or all_models[0]
+    if active_model == "auto":
+        active_model = all_models[0]
+    return {
+        "models": all_models,
+        "active_model": active_model,
+        "roles": platform_snapshot.get("roles", {}),
+        "local_endpoints": platform_snapshot.get("local_endpoints", {}),
+    }
 
 
 @router.post("/api/ollama/tunnel")
@@ -287,10 +310,13 @@ async def test_cloud_key(req: ApiKeyTestRequest):
     start_time = time.time()
     async with httpx.AsyncClient(timeout=15.0) as client:
         try:
-            if req.provider in ("openai", "groq", "freellmapi"):
+            if req.provider in ("openai", "groq", "openrouter", "freellmapi"):
                 if req.provider == "openai":
                     test_model = req.model or "gpt-4.1-mini"
                     endpoint = "https://api.openai.com/v1/chat/completions"
+                elif req.provider == "openrouter":
+                    test_model = req.model or "qwen/qwen3-coder:free"
+                    endpoint = "https://openrouter.ai/api/v1/chat/completions"
                 elif req.provider == "groq":
                     if not test_model:
                         m_res = await client.get(
@@ -342,7 +368,7 @@ async def test_cloud_key(req: ApiKeyTestRequest):
                 return {"status": "error", "message": f"HTTP {res.status_code}: {res.text[:200]}"}
 
             elif req.provider == "gemini":
-                test_model = req.model or "gemini-3.8-flash"
+                test_model = req.model or "gemini-2.5-flash"
                 errors: list[tuple[str, int, str]] = []
                 key_id = _gemini_key_id(api_key)
                 candidates = _gemini_endpoints(api_key, test_model, stream=False)
@@ -385,3 +411,224 @@ async def test_cloud_key(req: ApiKeyTestRequest):
             return {"status": "error", "message": f"Unknown provider: {req.provider}"}
         except Exception as e:
             return {"status": "error", "message": str(e)}
+
+
+# ── Unified Platform Config, Local Endpoints & Workspace Session Sync ──
+
+
+class PlatformConfigUpdateRequest(BaseModel):
+    active_model: Optional[str] = None
+    roles: Optional[dict] = None
+    permission_mode: Optional[str] = None
+    project_scoped: bool = False
+
+
+class LocalEndpointRequest(BaseModel):
+    name: str
+    kind: str = "openai_compat"
+    base_url: str
+    default_model: str = ""
+    enabled: bool = True
+    api_key: Optional[str] = None
+    activate: bool = False
+
+
+class LocalEndpointTestRequest(BaseModel):
+    name: Optional[str] = None
+    kind: str = "openai_compat"
+    base_url: str
+    default_model: str = ""
+    api_key: Optional[str] = None
+
+
+class WorkspaceSessionUpdateRequest(BaseModel):
+    workspace_path: Optional[str] = None
+    blueprint: Optional[str] = None
+    active_model: Optional[str] = None
+    permission_mode: Optional[str] = None
+    chat_history: Optional[list] = None
+
+
+@router.get("/api/platform/config")
+def get_platform_config_route():
+    from conformance.platform_config import SecretStore, load_platform_config
+    from ..services.workspace_paths import get_active_workspace_root
+
+    ws = get_active_workspace_root()
+    cfg = load_platform_config(workspace=ws)
+    sec = SecretStore()
+    return {
+        "config": cfg.model_dump(mode="json"),
+        "cloud_providers": sec.status_map(),
+        "workspace_path": str(ws),
+        "eval_mode": os.getenv("ARCHON_EVAL_MODE") == "1" or cfg.eval_mode,
+    }
+
+
+@router.put("/api/platform/config")
+def update_platform_config_route(req: PlatformConfigUpdateRequest):
+    from conformance.platform_config import (
+        load_platform_config,
+        load_workspace_session,
+        save_platform_config,
+        save_workspace_session,
+    )
+    from ..services.workspace_paths import get_active_workspace_root
+
+    ws = get_active_workspace_root()
+    cfg = load_platform_config(workspace=ws if req.project_scoped else None)
+    if req.active_model is not None:
+        cfg.active_model = req.active_model.strip() or "auto"
+    if req.roles:
+        for k, v in req.roles.items():
+            if k in ("coder", "architect", "classifier"):
+                cfg.roles[k] = str(v or "").strip()
+    if req.permission_mode in ("approval", "auto_edit", "full_auto"):
+        cfg.permission_mode = req.permission_mode  # type: ignore[assignment]
+    saved_path = save_platform_config(cfg, project_workspace=ws if req.project_scoped else None)
+
+    sess = load_workspace_session(ws)
+    if req.active_model is not None:
+        sess.active_model = cfg.active_model
+    if req.permission_mode in ("approval", "auto_edit", "full_auto"):
+        sess.permission_mode = cfg.permission_mode
+    save_workspace_session(ws, sess)
+    return {"status": "saved", "path": str(saved_path), "config": cfg.model_dump(mode="json")}
+
+
+@router.get("/api/platform/local-endpoints")
+def list_local_endpoints_route():
+    from conformance.llm_gateway import discover_models
+    from ..services.workspace_paths import get_active_workspace_root
+
+    snap = discover_models(workspace=get_active_workspace_root(), probe_live=True, timeout=1.5)
+    return {"local_endpoints": snap["local_endpoints"], "local_models": snap["local_models"]}
+
+
+@router.post("/api/platform/local-endpoints")
+def save_local_endpoint_route(req: LocalEndpointRequest):
+    from conformance.llm_gateway import probe_local_endpoint
+    from conformance.platform_config import (
+        LocalEndpointConfig,
+        SecretStore,
+        load_platform_config,
+        normalize_runtime_url,
+        save_platform_config,
+    )
+
+    clean_name = req.name.strip().lower().replace(" ", "-")
+    if not clean_name:
+        raise HTTPException(status_code=400, detail="Endpoint name is required")
+    kind = "ollama" if req.kind == "ollama" else "openai_compat"
+    norm_url = normalize_runtime_url(req.base_url, "" if kind == "ollama" else "/v1")
+    if not norm_url:
+        raise HTTPException(status_code=400, detail="base_url is required")
+
+    cfg = load_platform_config()
+    ep = LocalEndpointConfig(
+        name=clean_name,
+        kind=kind,
+        base_url=norm_url,
+        default_model=req.default_model.strip(),
+        enabled=req.enabled,
+    )
+    cfg.local_endpoints[clean_name] = ep
+
+    sec = SecretStore()
+    if req.api_key is not None:
+        if req.api_key.strip():
+            sec.set_key(f"local:{clean_name}", req.api_key.strip())
+        else:
+            sec.clear_key(f"local:{clean_name}")
+
+    ep_key, _ = sec.get_key(f"local:{clean_name}")
+    reachable, found_models, err = probe_local_endpoint(ep, api_key=ep_key, timeout=2.0)
+    if req.activate:
+        chosen = ep.default_model or (found_models[0] if found_models else "")
+        if chosen:
+            cfg.active_model = chosen if (clean_name == "ollama" and kind == "ollama") else f"{clean_name}:{chosen}"
+    save_platform_config(cfg)
+    return {
+        "status": "saved",
+        "endpoint": ep.model_dump(mode="json"),
+        "reachable": reachable,
+        "models": found_models,
+        "error": err,
+        "active_model": cfg.active_model,
+    }
+
+
+@router.delete("/api/platform/local-endpoints/{name}")
+def delete_local_endpoint_route(name: str):
+    from conformance.platform_config import SecretStore, load_platform_config, save_platform_config
+
+    clean = name.strip().lower()
+    cfg = load_platform_config()
+    if clean in ("ollama", "lmstudio"):
+        raise HTTPException(status_code=400, detail=f"Built-in endpoint '{clean}' cannot be deleted; disable it instead.")
+    if clean not in cfg.local_endpoints:
+        raise HTTPException(status_code=404, detail=f"Unknown local endpoint: {clean}")
+    cfg.local_endpoints.pop(clean, None)
+    SecretStore().clear_key(f"local:{clean}")
+    save_platform_config(cfg)
+    return {"status": "deleted", "name": clean}
+
+
+@router.post("/api/platform/local-endpoints/test")
+def test_local_endpoint_route(req: LocalEndpointTestRequest):
+    from conformance.llm_gateway import probe_local_endpoint
+    from conformance.platform_config import LocalEndpointConfig, SecretStore, normalize_runtime_url
+
+    kind = "ollama" if req.kind == "ollama" else "openai_compat"
+    norm_url = normalize_runtime_url(req.base_url, "" if kind == "ollama" else "/v1")
+    ep = LocalEndpointConfig(
+        name=(req.name or "custom").strip().lower(),
+        kind=kind,
+        base_url=norm_url,
+        default_model=req.default_model.strip(),
+        enabled=True,
+    )
+    key = (req.api_key or "").strip()
+    if not key and req.name:
+        key, _ = SecretStore().get_key(f"local:{req.name.strip().lower()}")
+    start = time.time()
+    ok, models, err = probe_local_endpoint(ep, api_key=key, timeout=3.0)
+    latency = int((time.time() - start) * 1000)
+    if ok:
+        return {"status": "ok", "latency_ms": latency, "models": models, "base_url": norm_url}
+    return {"status": "error", "message": err or "Endpoint unreachable", "base_url": norm_url}
+
+
+@router.get("/api/platform/session")
+def get_platform_session_route():
+    from conformance.platform_config import load_platform_config, load_workspace_session
+    from ..services.workspace_paths import get_active_workspace_root
+
+    ws = get_active_workspace_root()
+    cfg = load_platform_config(workspace=ws)
+    sess = load_workspace_session(ws)
+    return {
+        "session": sess.model_dump(mode="json"),
+        "workspace_path": str(ws),
+        "project_name": ws.name,
+        "eval_mode": os.getenv("ARCHON_EVAL_MODE") == "1" or cfg.eval_mode,
+    }
+
+
+@router.put("/api/platform/session")
+def update_platform_session_route(req: WorkspaceSessionUpdateRequest):
+    from conformance.platform_config import load_workspace_session, save_workspace_session
+    from ..services.workspace_paths import get_active_workspace_root
+
+    ws = Path(req.workspace_path).resolve() if req.workspace_path and Path(req.workspace_path).is_dir() else get_active_workspace_root()
+    sess = load_workspace_session(ws)
+    if req.blueprint is not None:
+        sess.blueprint = req.blueprint
+    if req.active_model is not None:
+        sess.active_model = req.active_model
+    if req.permission_mode in ("approval", "auto_edit", "full_auto"):
+        sess.permission_mode = req.permission_mode  # type: ignore[assignment]
+    if req.chat_history is not None:
+        sess.chat_history = req.chat_history
+    save_workspace_session(ws, sess)
+    return {"status": "saved", "session": sess.model_dump(mode="json")}

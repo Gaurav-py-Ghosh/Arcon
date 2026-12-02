@@ -3,7 +3,8 @@ import React, { createContext, useContext, useEffect, useState } from 'react';
 import { API_BASE } from '@/lib/api';
 
 /* ── Model selection shared by Ask and the IDE ─────────────────
- * Lives in the studios layout, so the choice survives switching routes.
+ * Lives in the studios layout, so the choice survives switching routes
+ * and persists back to ~/.archon/config.toml via /api/platform/config.
  */
 interface ModelsState {
   models: string[];
@@ -18,8 +19,19 @@ const ModelsContext = createContext<ModelsState | null>(null);
 
 export function ModelsProvider({ children }: { children: React.ReactNode }) {
   const [models, setModels] = useState<string[]>(["gemma3:4b", "gemma3:12b", "codellama:7b-instruct"]);
-  const [selectedModel, setSelectedModel] = useState<string>("gemma3:4b");
+  const [selectedModel, setSelectedModelState] = useState<string>("gemma3:4b");
   const [comparisonModel, setComparisonModel] = useState<string>("codellama:7b-instruct");
+
+  const setSelectedModel = (m: string) => {
+    setSelectedModelState(m);
+    if (m) {
+      fetch(`${API_BASE}/api/platform/config`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ active_model: m }),
+      }).catch(() => {});
+    }
+  };
 
   // Resilient model list loading with automatic retry
   useEffect(() => {
@@ -32,7 +44,13 @@ export function ModelsProvider({ children }: { children: React.ReactNode }) {
         const data = await res.json();
         if (isMounted && data.models && data.models.length > 0) {
           setModels(data.models);
-          setSelectedModel(prev => (prev && data.models.includes(prev) ? prev : data.models[0]));
+          const preferred =
+            data.active_model && data.active_model !== 'auto' && data.models.includes(data.active_model)
+              ? data.active_model
+              : null;
+          setSelectedModelState(prev =>
+            preferred || (prev && data.models.includes(prev) ? prev : data.models[0])
+          );
           if (data.models.length > 1) {
             setComparisonModel(prev => (prev && data.models.includes(prev) ? prev : data.models[1]));
           }

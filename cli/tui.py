@@ -51,10 +51,14 @@ SLASH_COMMANDS: Dict[str, str] = {
     "/diff": "Show unified diff from the latest self-heal run",
     "/target": "Switch target codebase directory",
     "/blueprint": "Switch architecture blueprint (clean, archon, mvc, layered)",
-    "/model": "Switch chat LLM model from local Orchestrator",
+    "/models": "Configure cloud API keys, local endpoints & active model",
+    "/model": "Switch active LLM model",
+    "/mode": "Cycle permission mode (Ask Approval / Auto-Edit / Full Auto)",
+    "/undo": "Undo the last agent edit checkpoint on disk",
+    "/ui": "Open single-port native Web Studio & Editor on active workspace",
     "/jenkins": "Trigger Jenkins audit & Discord approval pipeline",
-    "/status": "Show local Docker container health & ports",
-    "/ide": "Start local runner (:7337) & open Web IDE (:3000/ide)",
+    "/status": "Show model gateway & optional Docker container health",
+    "/ide": "Open Web Editor on active workspace",
     "/clear": "Clear screen and conversation history",
     "/help": "Show available slash commands",
     "/exit": "Exit Archon CLI",
@@ -82,6 +86,7 @@ class ArchonTuiSession:
     ui_url: str = "http://localhost:3000"
     jenkins_url: str = "http://127.0.0.1:8088"
     model: str = "gemma3:4b"
+    permission_mode: str = "approval"
     chat_history: List[Dict[str, str]] = field(default_factory=list)
     last_audit: Optional[Dict[str, Any]] = None
     last_heal_artifacts: Optional[Dict[str, str]] = None
@@ -141,7 +146,7 @@ def fetch_available_models(
     api_url: str,
     probe_fn: Optional[Callable[[str, float], Tuple[bool, Optional[int], str]]] = None,
 ) -> List[str]:
-    """Fetch model choices from local Orchestrator `/api/models`."""
+    """Fetch model choices from Orchestrator `/api/models` or unified local/cloud discovery."""
     fn = probe_fn or _default_http_probe
     up, _, body = fn(f"{api_url.rstrip('/')}/api/models", 0.8)
     if up and body:
@@ -149,6 +154,15 @@ def fetch_available_models(
             models = json.loads(body).get("models") or []
             if isinstance(models, list) and models:
                 return [str(m) for m in models]
+        except Exception:
+            pass
+    if probe_fn is None:
+        try:
+            from conformance.llm_gateway import discover_models
+
+            discovered = discover_models(probe_live=True, timeout=0.8).get("models") or []
+            if discovered:
+                return [str(m) for m in discovered]
         except Exception:
             pass
     return ["gemma3:4b"]
@@ -286,28 +300,32 @@ def interactive_select(
 
 
 def render_welcome(console: Console, session: ArchonTuiSession, services: List[Dict[str, Any]]) -> None:
-    """Display Claude Code-style Archon header with live local Docker service dots."""
-    dots = Text()
-    for idx, svc in enumerate(services):
-        if idx:
-            dots.append("  ")
-        dots.append("● " if svc["up"] else "○ ", style="bold green" if svc["up"] else "dim red")
-        dots.append(f"{svc['name']}:{svc['port']}", style="white" if svc["up"] else "dim")
-
+    """Display standalone Archon CLI header with active workspace, blueprint, and model."""
+    up_services = [svc for svc in services if svc["up"]]
     body = Text()
-    body.append("Archon Interactive CLI", style="bold cyan")
+    body.append("Archon CLI", style="bold cyan")
     body.append("  v1.0.0\n", style="dim")
-    body.append("Target: ", style="dim")
+    body.append("Workspace: ", style="dim")
     body.append(_display_target(session.target_path), style="bold white")
     body.append("   Blueprint: ", style="dim")
     body.append(session.blueprint, style="bold magenta")
     body.append("   Model: ", style="dim")
     body.append(session.model + "\n", style="bold green")
-    body.append("Docker: ", style="dim")
-    body.append_text(dots)
-    body.append("\n\nType a message to chat with Archon, type ", style="dim")
-    body.append("/", style="bold cyan")
-    body.append(" for slash commands, or press ", style="dim")
+    if up_services:
+        dots = Text()
+        for idx, svc in enumerate(up_services):
+            if idx:
+                dots.append("  ")
+            dots.append("● ", style="bold green")
+            dots.append(f"{svc['name']}:{svc['port']}", style="white")
+        body.append("Live services: ", style="dim")
+        body.append_text(dots)
+        body.append("\n")
+    body.append("\nChat directly below, run ", style="dim")
+    body.append("/ui", style="bold cyan")
+    body.append(" for the Web Editor, ", style="dim")
+    body.append("/models", style="bold cyan")
+    body.append(" to configure LLMs, or press ", style="dim")
     body.append("Enter", style="bold cyan")
     body.append(" for menu.", style="dim")
 
@@ -488,42 +506,151 @@ def run_heal_action(session: ArchonTuiSession, console: Console) -> None:
         console.print("[yellow]Changes discarded. Workspace untouched.[/yellow]")
 
 
-def stream_agent_chat(session: ArchonTuiSession, user_message: str, console: Console) -> None:
-    """Stream a reply from local Orchestrator `/api/agent/chat`."""
-    import httpx
+def _workspace_context_summary(workspace: Path, max_files: int = 40) -> str:
+    skip = {".git", "node_modules", ".venv", "venv", "__pycache__", ".next", "dist", "build", "out"}
+    files: List[str] = []
+    for dirpath, dirnames, filenames in os.walk(workspace):
+        dirnames[:] = sorted(d for d in dirnames if d not in skip and not d.startswith("."))
+        for fn in sorted(filenames):
+            if fn.startswith("."):
+                continue
+            rel = (Path(dirpath) / fn).relative_to(workspace).as_posix()
+            files.append(rel)
+            if len(files) >= max_files:
+                return "\n".join(files)
+    return "\n".join(files)
 
-    session.chat_history.append({"role": "user", "content": user_message})
-    payload = {
-        "messages": session.chat_history[-12:],
-        "model": session.model,
-        "temperature": 0.2,
-    }
-    chunks: List[str] = []
-    console.print(f"[bold cyan]Archon ({session.model}):[/bold cyan] ", end="")
+
+def _persist_session(session: ArchonTuiSession) -> None:
     try:
-        with httpx.Client(timeout=None) as client:
-            with client.stream("POST", f"{session.api_url}/api/agent/chat", json=payload) as resp:
-                if resp.status_code >= 400:
-                    console.print(f"\n[red]Orchestrator returned HTTP {resp.status_code}[/red]")
-                    return
-                for line in resp.iter_lines():
-                    token, err, done = parse_sse_token_line(line)
-                    if err:
-                        console.print(f"\n[red]{err}[/red]")
-                        return
-                    if token:
-                        chunks.append(token)
-                        sys.stdout.write(token)
-                        sys.stdout.flush()
-                    if done:
-                        break
-        sys.stdout.write("\n\n")
-        sys.stdout.flush()
-        reply = "".join(chunks).strip()
-        if reply:
-            session.chat_history.append({"role": "assistant", "content": reply})
+        from conformance.platform_config import load_workspace_session, save_workspace_session
+
+        ws = Path(session.target_path).resolve()
+        ws_sess = load_workspace_session(ws)
+        ws_sess.blueprint = session.blueprint
+        ws_sess.active_model = session.model
+        if session.permission_mode in ("approval", "auto_edit", "full_auto"):
+            ws_sess.permission_mode = session.permission_mode  # type: ignore[assignment]
+        ws_sess.chat_history = list(session.chat_history[-100:])
+        save_workspace_session(ws, ws_sess)
+    except Exception:
+        pass
+
+
+_MODE_ORDER: Tuple[str, ...] = ("approval", "auto_edit", "full_auto")
+_MODE_LABELS: Dict[str, str] = {
+    "approval": "Ask Approval",
+    "auto_edit": "Auto-Edit",
+    "full_auto": "Full Auto",
+}
+
+
+def cycle_permission_mode(session: ArchonTuiSession, explicit: Optional[str] = None) -> str:
+    """Cycle (or set) permission mode and persist to global PlatformConfig + workspace session."""
+    if explicit and explicit in _MODE_ORDER:
+        next_mode = explicit
+    else:
+        idx = _MODE_ORDER.index(session.permission_mode) if session.permission_mode in _MODE_ORDER else 0
+        next_mode = _MODE_ORDER[(idx + 1) % len(_MODE_ORDER)]
+    session.permission_mode = next_mode
+    try:
+        from conformance.platform_config import load_platform_config, save_platform_config
+
+        cfg = load_platform_config()
+        cfg.permission_mode = next_mode  # type: ignore[assignment]
+        save_platform_config(cfg)
+    except Exception:
+        pass
+    _persist_session(session)
+    return next_mode
+
+
+def stream_agent_chat(session: ArchonTuiSession, user_message: str, console: Console) -> None:
+    """Execute one coding/architecture turn using the shared agent harness (zero Docker required)."""
+    import asyncio
+    from rich.markdown import Markdown
+    from conformance.agent_harness import apply_patches_with_undo, run_agent_turn
+
+    ws = Path(session.target_path).resolve()
+    session.chat_history.append({"role": "user", "content": user_message})
+
+    def _on_event(ev: Dict[str, Any]) -> None:
+        status = ev.get("status")
+        summary = ev.get("summary") or ""
+        if status in ("done", "error") and summary:
+            color = "dim" if status == "done" else "yellow"
+            console.print(f"  [{color}]↳ {summary}[/{color}]")
+
+    def _approve_cmd(cmd: str) -> bool:
+        if session.permission_mode == "full_auto":
+            return True
+        if not sys.stdin.isatty():
+            return False
+        try:
+            ans = input(f"\nAllow shell command '{cmd}'? [y/N]: ").strip().lower()
+            return ans in ("y", "yes")
+        except Exception:
+            return False
+
+    try:
+        result = asyncio.run(
+            run_agent_turn(
+                workspace=ws,
+                messages=list(session.chat_history[-12:]),
+                model_spec=session.model,
+                permission_mode=session.permission_mode,
+                blueprint=session.blueprint,
+                command_approver=_approve_cmd,
+                on_event=_on_event,
+            )
+        )
     except Exception as exc:
-        console.print(f"\n[yellow]Chat unavailable ({exc}). Is Orchestrator running on {session.api_url}?[/yellow]")
+        console.print(f"\n[yellow]Agent harness error ({exc}). Run /models to verify LLM config.[/yellow]")
+        return
+
+    if result.error:
+        console.print(f"\n[red]{result.error}[/red]")
+        return
+
+    console.print(f"\n[bold cyan]Archon ({session.model}):[/bold cyan]")
+    if result.reply:
+        console.print(Markdown(result.reply))
+        session.chat_history.append({"role": "assistant", "content": result.reply})
+        _persist_session(session)
+
+    if result.proposed_commands:
+        pending_cmds = [c for c in result.proposed_commands if not c.executed]
+        if pending_cmds:
+            for c in pending_cmds:
+                console.print(f"  [yellow]Command awaiting approval:[/yellow] [bold]{c.command}[/bold]")
+
+    if result.patches:
+        if result.applied:
+            names = ", ".join(p.path for p in result.patches)
+            console.print(f"[green]✓ Auto-applied {len(result.patches)} file(s): {names}[/green] [dim](run /undo to revert)[/dim]")
+        else:
+            combined_diff = "\n".join(p.unified_diff or f"+++ {p.path}\n{p.after[:600]}" for p in result.patches)
+            console.print(
+                Panel(
+                    Syntax(combined_diff, "diff", theme="monokai", line_numbers=False),
+                    title=f"Proposed Edits ({len(result.patches)} file(s))",
+                    border_style="cyan",
+                )
+            )
+            decision = interactive_select(
+                "Apply Agent Changes?",
+                [
+                    SelectItem("apply", "✓ Accept & Apply", f"Write {len(result.patches)} file(s) with /undo support"),
+                    SelectItem("reject", "✗ Reject", "Leave workspace files untouched"),
+                ],
+                console=console,
+            )
+            if decision == "apply":
+                cp = apply_patches_with_undo(ws, result.patches, summary=user_message[:80])
+                console.print(f"[bold green]✓ Applied {len(result.patches)} file(s).[/bold green] [dim](undo id: {cp.id if cp else '-'} · /undo to revert)[/dim]")
+            else:
+                console.print("[yellow]Proposed changes discarded.[/yellow]")
+    console.print()
 
 
 def _select_target(session: ArchonTuiSession, console: Console) -> None:
@@ -572,32 +699,38 @@ def _select_blueprint(session: ArchonTuiSession, console: Console) -> None:
 
 
 def _select_model(session: ArchonTuiSession, console: Console) -> None:
-    models = fetch_available_models(session.api_url)
+    ws = Path(session.target_path).resolve()
+    try:
+        from conformance.llm_gateway import discover_models
+
+        models = discover_models(workspace=ws, probe_live=True, timeout=1.0)["models"]
+    except Exception:
+        models = fetch_available_models(session.api_url)
     chosen = interactive_select(
-        "Select Chat Model (via Orchestrator)",
+        "Select Chat Model",
         [SelectItem(m, m, "Active" if m == session.model else "") for m in models],
         console=console,
     )
     if chosen:
         session.model = chosen
+        try:
+            from conformance.platform_config import load_platform_config, save_platform_config
+
+            cfg = load_platform_config()
+            cfg.active_model = chosen
+            save_platform_config(cfg)
+        except Exception:
+            pass
+        _persist_session(session)
         console.print(f"[green]Model switched to:[/green] {chosen}")
 
 
 def _launch_ide_runner(session: ArchonTuiSession, console: Console) -> None:
-    from cli.runner import RunnerConfig, origins_for, serve
-    from cli.runner.pty_session import default_shell
+    from cli.ui_server import serve_ui
 
-    console.print(f"[cyan]Starting local runner & opening {session.ui_url}/ide (Ctrl+C returns to Archon CLI)...[/cyan]")
-    config = RunnerConfig(
-        cwd=session.target_path,
-        api_url=session.api_url,
-        allowed_origins=origins_for(session.ui_url, []),
-        shell=default_shell(),
-    )
-    try:
-        serve(config, port=7337, open_url=f"{session.ui_url.rstrip('/')}/ide", echo=lambda m: console.print(f"  [dim]{m}[/dim]"))
-    except OSError:
-        console.print("[yellow]Port 7337 is already in use (runner already running).[/yellow]")
+    _persist_session(session)
+    console.print(f"[cyan]Starting single-port native Archon Web UI on {session.target_path} (Ctrl+C returns to CLI)...[/cyan]")
+    serve_ui(workspace=Path(session.target_path).resolve(), open_browser=True, echo=lambda m: console.print(f"  [dim]{m}[/dim]"))
 
 
 def _audit_with_project_picker(session: ArchonTuiSession, console: Console, arg: str = "") -> None:
@@ -731,17 +864,34 @@ def _handle_slash_command(cmd: str, session: ArchonTuiSession, console: Console)
         _select_target(session, console)
     elif verb == "/blueprint":
         _select_blueprint(session, console)
+    elif verb == "/models":
+        from cli.models_cmd import interactive_models_menu
+
+        interactive_models_menu(session, console, interactive_select, SelectItem)
     elif verb == "/model":
         _select_model(session, console)
+    elif verb == "/mode":
+        nxt = cycle_permission_mode(session, arg.lower() if arg.lower() in _MODE_ORDER else None)
+        console.print(f"[cyan]Permission mode:[/cyan] [bold]{_MODE_LABELS.get(nxt, nxt)}[/bold] ({nxt})")
+    elif verb == "/undo":
+        from conformance.agent_harness import undo_last_turn
+
+        cp = undo_last_turn(Path(session.target_path).resolve(), checkpoint_id=arg or None)
+        if cp is None:
+            console.print("[yellow]Nothing to undo in this workspace.[/yellow]")
+        else:
+            files = ", ".join(e.path for e in cp.entries)
+            console.print(f"[green]↩ Reverted checkpoint {cp.id}:[/green] {files}")
+    elif verb in ("/ui", "/ide"):
+        _launch_ide_runner(session, console)
     elif verb == "/jenkins":
         ok, msg = trigger_jenkins_build(session.jenkins_url, session.target_path, session.blueprint)
         console.print(f"[{'green' if ok else 'red'}]{msg}[/{'green' if ok else 'red'}]")
     elif verb == "/status":
         render_services_table(console, probe_local_services())
-    elif verb == "/ide":
-        _launch_ide_runner(session, console)
     elif verb == "/clear":
         session.chat_history.clear()
+        _persist_session(session)
         console.clear()
         render_welcome(console, session, probe_local_services())
     elif verb == "/help":
@@ -757,22 +907,37 @@ def _handle_slash_command(cmd: str, session: ArchonTuiSession, console: Console)
 
 
 def launch_interactive_cli() -> None:
-    """Start the Claude Code-style Archon interactive terminal UI."""
+    """Start the standalone interactive Archon CLI straight onto the workspace prompt."""
     _load_repo_env()
     console = Console()
     session = ArchonTuiSession.create_default()
-    services = probe_local_services()
-    models = fetch_available_models(session.api_url)
-    session.model = models[0]
+    ws = Path(session.target_path).resolve()
 
+    try:
+        from conformance.llm_gateway import discover_models
+        from conformance.platform_config import load_platform_config, load_workspace_session
+
+        cfg = load_platform_config(workspace=ws)
+        ws_sess = load_workspace_session(ws)
+        if ws_sess.blueprint:
+            session.blueprint = ws_sess.blueprint
+        session.permission_mode = ws_sess.permission_mode or cfg.permission_mode or "approval"
+        if ws_sess.chat_history:
+            session.chat_history = list(ws_sess.chat_history[-40:])
+        snap = discover_models(workspace=ws, probe_live=True, timeout=0.8)
+        session.model = ws_sess.active_model or snap["active_model"]
+    except Exception:
+        models = fetch_available_models(session.api_url)
+        session.model = models[0]
+
+    services = probe_local_services()
     render_welcome(console, session, services)
-    if _open_action_menu(session, console) == "exit":
-        return
 
     from prompt_toolkit import PromptSession
     from prompt_toolkit.completion import Completer, Completion
     from prompt_toolkit.formatted_text import HTML
     from prompt_toolkit.history import InMemoryHistory
+    from prompt_toolkit.key_binding import KeyBindings
     from prompt_toolkit.styles import Style
 
     class _SlashCompleter(Completer):
@@ -784,23 +949,35 @@ def launch_interactive_cli() -> None:
                 if cmd.startswith(text.lower()):
                     yield Completion(cmd, start_position=-len(text), display=cmd, display_meta=desc)
 
+    kb = KeyBindings()
+
+    @kb.add("s-tab")
+    def _cycle_mode(event):
+        cycle_permission_mode(session)
+        event.app.invalidate()
+
     prompt_style = Style.from_dict({"bottom-toolbar": "bg:#111827 #94a3b8"})
     prompt_session: PromptSession[str] = PromptSession(
         history=InMemoryHistory(),
         completer=_SlashCompleter(),
         complete_while_typing=True,
+        key_bindings=kb,
         style=prompt_style,
     )
 
     while True:
         try:
-            toolbar = HTML(
-                f" <b>{_display_target(session.target_path)}</b> · "
-                f"blueprint: <b>{session.blueprint}</b> · "
-                f"model: <b>{session.model}</b> · "
-                f"Enter: menu · /help · /exit"
-            )
-            raw = prompt_session.prompt(HTML("<ansicyan><b>❯ </b></ansicyan>"), bottom_toolbar=toolbar)
+            def _toolbar() -> HTML:
+                mode_lbl = _MODE_LABELS.get(session.permission_mode, session.permission_mode)
+                return HTML(
+                    f" <b>{_display_target(session.target_path)}</b> · "
+                    f"mode: <b>{mode_lbl}</b> (Shift+Tab) · "
+                    f"blueprint: <b>{session.blueprint}</b> · "
+                    f"model: <b>{session.model}</b> · "
+                    f"/ui · /help"
+                )
+
+            raw = prompt_session.prompt(HTML("<ansicyan><b>❯ </b></ansicyan>"), bottom_toolbar=_toolbar)
         except KeyboardInterrupt:
             console.print("[dim](Ctrl+C — type /exit or Ctrl+D to quit)[/dim]")
             continue

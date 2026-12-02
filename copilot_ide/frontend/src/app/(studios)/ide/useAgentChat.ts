@@ -6,15 +6,18 @@ import { errorDetail } from '@/lib/api';
 import type { IdeProps } from './IdeContext';
 import type { IdeStore } from './useIdeStore';
 import type { EditorApi } from './useEditorActions';
-import type { AgentMessage } from './types';
+import type { ProjectApi } from './useProjectActions';
+import type { TerminalApi } from './useTerminalActions';
+import type { AgentMessage, AgentPatchItem, AgentTurnMeta, PermissionMode } from './types';
 import type { ContextFileItem } from '../../components/workspace/ContextFileChips';
 import { readChat, writeChat, WELCOME_MESSAGE } from './chatHistory';
 
 let messageCount = 0;
 const messageId = (role: string) => `${role}-${Date.now()}-${++messageCount}`;
+const MODE_ORDER: PermissionMode[] = ['approval', 'auto_edit', 'full_auto'];
 
-/* -- Agent chat: context files, file suggestions, streamed replies, auto-apply - */
-export function useAgentChat(ide: IdeProps & IdeStore & EditorApi) {
+/* -- Agent chat: context files, file suggestions, harness SSE, diff review & undo - */
+export function useAgentChat(ide: IdeProps & IdeStore & EditorApi & ProjectApi & TerminalApi) {
   const {
     activeTab,
     activeTabPath,
@@ -23,28 +26,42 @@ export function useAgentChat(ide: IdeProps & IdeStore & EditorApi) {
     agentLoading,
     agentMessages,
     apiBase,
+    applyPersistedEdit,
     autoApplyEdits,
     chatProjectKey,
     chatScrollRef,
     contextFiles,
     currentProjectPath,
+    fetchProjectsAndTree,
     githubRepoInfo,
-    isGitHubWorkspace,
-    editorContent,
     handleApplyCodeToEditor,
     handleApplyDiff,
+    handleCloseTab,
     handleCreateAndOpenFile,
+    handleOpenFile,
+    healActionsRef,
     includeFileContext,
+    openScratchTab,
     openTabs,
+    permissionMode,
+    revertPersistedChanges,
     selectedModel,
     setAgentInput,
     setAgentLoading,
     setAgentMessages,
     setChatProjectKey,
     setContextFiles,
+    setDismissedHealPreviewPaths,
+    setEditorContent,
+    setHealApplying,
+    setOpenTabs,
+    setPendingHealPatches,
+    setPermissionMode,
     setSuggestedFiles,
+    editorContent,
   } = ide;
 
+  const { isGitHubWorkspace } = ide;
   const projectKey = isGitHubWorkspace && githubRepoInfo ? `github:${githubRepoInfo.full_name}` : currentProjectPath;
   if (projectKey !== chatProjectKey) {
     setChatProjectKey(projectKey);
@@ -53,9 +70,77 @@ export function useAgentChat(ide: IdeProps & IdeStore & EditorApi) {
     setAgentMessages(readChat(projectKey) ?? (keepCurrent ? agentMessages : [WELCOME_MESSAGE]));
   }
 
+  // Pull cross-surface CLI/Web history from <workspace>/.archon/session.json when opening a folder
   useEffect(() => {
-    if (!agentLoading) writeChat(chatProjectKey, agentMessages);
-  }, [agentMessages, agentLoading, chatProjectKey]);
+    if (!currentProjectPath || isGitHubWorkspace) return;
+    let cancelled = false;
+    fetch(`${apiBase}/api/platform/session`)
+      .then(r => (r.ok ? r.json() : null))
+      .then(data => {
+        if (cancelled) return;
+        const serverMsgs = data?.session?.chat_history;
+        if (Array.isArray(serverMsgs) && serverMsgs.length > 0 && !readChat(projectKey)) {
+          const restored: AgentMessage[] = serverMsgs
+            .filter((m: { role?: string; content?: string }) => m && m.role && typeof m.content === 'string')
+            .map((m: { role: string; content: string }, i: number) => ({
+              id: `session-${i}`,
+              role: m.role === 'assistant' ? 'assistant' : 'user',
+              content: m.content,
+            }));
+          if (restored.length > 0) setAgentMessages(restored);
+        }
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [apiBase, currentProjectPath, isGitHubWorkspace, projectKey, setAgentMessages]);
+
+  useEffect(() => {
+    if (!agentLoading) {
+      writeChat(chatProjectKey, agentMessages);
+      if (currentProjectPath && !isGitHubWorkspace && chatProjectKey === currentProjectPath) {
+        const keep = agentMessages
+          .filter(m => m.id !== WELCOME_MESSAGE.id)
+          .slice(-100)
+          .map(m => ({ role: m.role, content: m.content }));
+        fetch(`${apiBase}/api/platform/session`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            workspace_path: currentProjectPath,
+            active_model: selectedModel,
+            chat_history: keep,
+          }),
+        }).catch(() => {});
+      }
+    }
+  }, [agentMessages, agentLoading, apiBase, chatProjectKey, currentProjectPath, isGitHubWorkspace, selectedModel]);
+
+  // Sync initial permission_mode from ~/.archon/config.toml
+  useEffect(() => {
+    let cancelled = false;
+    fetch(`${apiBase}/api/platform/config`)
+      .then(r => (r.ok ? r.json() : null))
+      .then(data => {
+        const mode = data?.config?.permission_mode;
+        if (!cancelled && (mode === 'approval' || mode === 'auto_edit' || mode === 'full_auto')) {
+          setPermissionMode(mode);
+        }
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [apiBase]);
+
+  const handleCyclePermissionMode = (explicit?: PermissionMode) => {
+    const idx = MODE_ORDER.indexOf(permissionMode);
+    const next = explicit ?? MODE_ORDER[(idx + 1) % MODE_ORDER.length];
+    setPermissionMode(next);
+    fetch(`${apiBase}/api/platform/config`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ permission_mode: next }),
+    }).catch(() => {});
+  };
 
   // A reply still streaming for the previous project (or after leaving the IDE) is dropped
   useEffect(() => () => agentAbortRef.current?.abort(), [chatProjectKey, agentAbortRef]);
@@ -171,11 +256,93 @@ export function useAgentChat(ide: IdeProps & IdeStore & EditorApi) {
     setAgentMessages([WELCOME_MESSAGE]);
   };
 
+  const _applyPatchesToDiskAndTabs = async (patches: AgentPatchItem[], msgId?: string) => {
+    if (!patches.length) return;
+    setHealApplying(true);
+    try {
+      const res = await fetch(`${apiBase}/api/agent/apply-batch`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ patches }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setPendingHealPatches([]);
+        setDismissedHealPreviewPaths([]);
+        for (const p of patches) {
+          setOpenTabs(prev => {
+            const exists = prev.find(t => t.path === p.path);
+            if (exists) {
+              return prev.map(t => (t.path === p.path ? { ...t, content: p.after, original: p.after } : t));
+            }
+            return [...prev, { path: p.path, name: p.name, content: p.after, original: p.after }];
+          });
+          if (activeTabPath === p.path) setEditorContent(p.after);
+        }
+        await fetchProjectsAndTree();
+        if (msgId) {
+          setAgentMessages(prev =>
+            prev.map(m =>
+              m.id === msgId && m.agentTurn
+                ? { ...m, agentTurn: { ...m.agentTurn, applied: true, undo_id: data.undo_id ?? m.agentTurn.undo_id } }
+                : m,
+            ),
+          );
+        }
+      }
+    } finally {
+      setHealApplying(false);
+    }
+  };
+
+  const handleAcceptTurnPatches = async (msgId: string) => {
+    const msg = agentMessages.find(m => m.id === msgId);
+    const patches = msg?.agentTurn?.patches || [];
+    await _applyPatchesToDiskAndTabs(patches, msgId);
+  };
+
+  const handleRejectTurnPatches = (msgId: string) => {
+    setPendingHealPatches([]);
+    setDismissedHealPreviewPaths([]);
+    setAgentMessages(prev =>
+      prev.map(m => (m.id === msgId && m.agentTurn ? { ...m, agentTurn: { ...m.agentTurn, rejected: true } } : m)),
+    );
+  };
+
+  const handleUndoAgentTurn = async (msgId: string, undoId?: string | null) => {
+    try {
+      const res = await fetch(`${apiBase}/api/agent/undo`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ undo_id: undoId || null }),
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      const entries: Array<{ path: string; operation: 'create' | 'modify'; before: string }> =
+        data?.checkpoint?.entries || [];
+      for (const e of entries) {
+        if (e.operation === 'create') {
+          handleCloseTab(e.path);
+        } else {
+          setOpenTabs(prev =>
+            prev.map(t => (t.path === e.path ? { ...t, content: e.before, original: e.before } : t)),
+          );
+          if (activeTabPath === e.path) setEditorContent(e.before);
+        }
+      }
+      await fetchProjectsAndTree();
+      setAgentMessages(prev =>
+        prev.map(m => (m.id === msgId && m.agentTurn ? { ...m, agentTurn: { ...m.agentTurn, undone: true } } : m)),
+      );
+    } catch {}
+  };
+
   const streamReply = async (newHistory: AgentMessage[], assistantMsgId: string) => {
     const controller = new AbortController();
     agentAbortRef.current = controller;
     setAgentLoading(true);
     let streamedResponse = '';
+    let harnessHandledTurn = false;
 
     try {
       const activeTab = openTabs.find(t => t.path === activeTabPath);
@@ -188,7 +355,9 @@ export function useAgentChat(ide: IdeProps & IdeStore & EditorApi) {
           active_file_path: includeFileContext && activeTab ? activeTab.path : null,
           active_file_content: includeFileContext && activeTab ? editorContent : null,
           context_files: contextFiles.map(cf => ({ path: cf.path, content: cf.content })),
-          model: selectedModel
+          model: selectedModel,
+          permission_mode: permissionMode,
+          use_harness: true,
         })
       });
 
@@ -237,6 +406,77 @@ export function useAgentChat(ide: IdeProps & IdeStore & EditorApi) {
                   } : m));
                 }
 
+                // Harness tool progress event
+                if (data.tool_event) {
+                  const ev = data.tool_event as { tool?: string; status?: string; summary?: string };
+                  setAgentMessages(prev => prev.map(m => {
+                    if (m.id !== assistantMsgId) return m;
+                    const steps = [...(m.toolSteps || [])];
+                    if (ev.status === 'done' || ev.status === 'error') {
+                      steps.push({ tool: ev.tool || 'tool', summary: ev.summary || '', ok: ev.status === 'done' });
+                    }
+                    return { ...m, status: ev.summary || m.status, toolSteps: steps };
+                  }));
+                }
+
+                // Harness structured turn completion (multi-file patches, undo_id, proposed commands)
+                if (data.agent_turn) {
+                  harnessHandledTurn = true;
+                  const turn = data.agent_turn as AgentTurnMeta;
+                  setAgentMessages(prev =>
+                    prev.map(m => (m.id === assistantMsgId ? { ...m, agentTurn: turn, status: undefined } : m)),
+                  );
+                  const patches = turn.patches || [];
+                  if (patches.length > 0 && turn.applied) {
+                    for (const p of patches) {
+                      const existing = openTabs.find(t => t.path === p.path);
+                      if (existing) {
+                        setOpenTabs(prev =>
+                          prev.map(t => (t.path === p.path ? { ...t, content: p.after, original: p.after } : t)),
+                        );
+                        if (activeTabPath === p.path) setEditorContent(p.after);
+                      }
+                    }
+                    void fetchProjectsAndTree();
+                  } else if (patches.length > 0 && !turn.applied) {
+                    patches.forEach(p => { openScratchTab(p.path, p.name, p.before); });
+                    setDismissedHealPreviewPaths([]);
+                    setPendingHealPatches(
+                      patches.map(p => ({
+                        path: p.path,
+                        name: p.name,
+                        operation: p.operation,
+                        before: p.before,
+                        after: p.after,
+                        summary: p.summary,
+                        status: 'pending',
+                      })),
+                    );
+                    healActionsRef.current = {
+                      acceptFile: async (pPath: string, keptText?: string) => {
+                        const target = patches.find(p => p.path === pPath);
+                        if (!target) return;
+                        setHealApplying(true);
+                        await applyPersistedEdit(target.path, target.name, target.before, keptText ?? target.after, target.summary);
+                        setPendingHealPatches(prev => {
+                          const next = prev.map(item => (item.path === pPath ? { ...item, status: 'applied' as const } : item));
+                          return next.some(item => item.status === 'pending') ? next : [];
+                        });
+                        setHealApplying(false);
+                      },
+                      rejectFile: async (pPath: string) => {
+                        setPendingHealPatches(prev => {
+                          const next = prev.map(item => (item.path === pPath ? { ...item, status: 'rejected' as const } : item));
+                          return next.some(item => item.status === 'pending') ? next : [];
+                        });
+                      },
+                      acceptAll: async () => {
+                        await _applyPatchesToDiskAndTabs(patches, assistantMsgId);
+                      },
+                    };
+                  }
+                }
+
                 // Token streaming
                 if (data.token) {
                   streamedResponse += data.token;
@@ -253,8 +493,8 @@ export function useAgentChat(ide: IdeProps & IdeStore & EditorApi) {
                     status: undefined
                   } : m));
 
-                  // If auto-apply is turned ON, extract diff or code block and apply
-                  if (autoApplyEdits) {
+                  // Legacy fallback if auto-apply ran without structured harness turn
+                  if (!harnessHandledTurn && autoApplyEdits) {
                     const diffBlocks = parseDiffBlocks(streamedResponse);
                     if (diffBlocks.length > 0) {
                       handleApplyDiff(streamedResponse, { review: false });
@@ -307,6 +547,10 @@ export function useAgentChat(ide: IdeProps & IdeStore & EditorApi) {
     handleRetryAgentMessage,
     handleStopAgent,
     handleNewChat,
+    handleCyclePermissionMode,
+    handleAcceptTurnPatches,
+    handleRejectTurnPatches,
+    handleUndoAgentTurn,
   };
 }
 

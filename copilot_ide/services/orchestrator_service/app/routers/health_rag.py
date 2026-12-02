@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import json as json_module
 from typing import Optional
 
@@ -30,23 +31,25 @@ class QueryRequest(BaseModel):
 
 @router.get("/health")
 async def health():
-    """Check health across all connected microservices."""
-    async with httpx.AsyncClient(timeout=3.0) as client:
-        rag_healthy = False
-        ingestion_healthy = False
+    """Check health across connected microservices (or in-process engines in native mode)."""
+    native_mode = os.getenv("ARCHON_NATIVE_MODE") == "1"
+    async with httpx.AsyncClient(timeout=2.0 if native_mode else 3.0) as client:
+        rag_healthy = native_mode
+        ingestion_healthy = native_mode
         ollama_healthy = False
 
-        try:
-            r = await client.get(f"{RAG_SERVICE_URL}/health")
-            rag_healthy = r.status_code == 200
-        except Exception:
-            pass
+        if not native_mode:
+            try:
+                r = await client.get(f"{RAG_SERVICE_URL}/health")
+                rag_healthy = r.status_code == 200
+            except Exception:
+                pass
 
-        try:
-            r = await client.get(f"{INGESTION_SERVICE_URL}/health")
-            ingestion_healthy = r.status_code == 200
-        except Exception:
-            pass
+            try:
+                r = await client.get(f"{INGESTION_SERVICE_URL}/health")
+                ingestion_healthy = r.status_code == 200
+            except Exception:
+                pass
 
         try:
             r = await client.get(f"{get_ollama_url()}/api/tags")
@@ -56,6 +59,7 @@ async def health():
 
     return {
         "status": "healthy" if rag_healthy and ingestion_healthy else "degraded",
+        "mode": "native" if native_mode else "services",
         "services": {
             "orchestrator": True,
             "rag_service": rag_healthy,

@@ -22,41 +22,95 @@ DEFAULT_FREELLMAPI_URL = (
     else "http://127.0.0.1:31415/v1"
 )
 DEFAULT_OMNIKEY_URL = "https://omnikey-ai-unified-key-manager.onrender.com/v1beta"
-ALLOWED_CLOUD_PROVIDERS = ["openai", "anthropic", "gemini", "groq", "freellmapi", "omnikey"]
+ALLOWED_CLOUD_PROVIDERS = ["openai", "anthropic", "gemini", "groq", "openrouter", "freellmapi", "omnikey"]
 _GROQ_LIVE_MODELS: set[str] = set()
 _GEMINI_VERTEX_KEYS: set[str] = set()
 
 CLOUD_MODELS = {
     "openai": ["gpt-4.1", "gpt-4.1-mini", "gpt-4.1-nano", "o3", "o4-mini"],
-    "anthropic": ["claude-sonnet-4-20250514", "claude-haiku-4-20250414"],
+    "anthropic": ["claude-sonnet-4-20250514", "claude-3-7-sonnet-latest", "claude-3-5-haiku-latest"],
     "gemini": [
-        "gemini-3.8-flash",
-        "gemini-3.5-pro",
-        "gemini-3.5-flash",
-        "gemini-3.5-flash-lite",
-        "gemini-3.1-pro-preview",
-        "gemini-3.1-flash-lite",
+        "gemini-2.5-pro",
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite",
     ],
     "groq": [
         "openai/gpt-oss-120b",
         "openai/gpt-oss-20b",
-        "qwen/qwen3.8-27b",
+        "llama-3.3-70b-versatile",
+    ],
+    "openrouter": [
+        "qwen/qwen3-coder:free",
+        "deepseek/deepseek-chat-v3-0324:free",
+        "anthropic/claude-sonnet-4",
     ],
 }
 
 
 def load_api_keys() -> dict:
+    merged: dict = {}
+    try:
+        from conformance.platform_config import legacy_keys_snapshot
+
+        merged.update(legacy_keys_snapshot())
+    except Exception:
+        pass
     if API_KEYS_FILE.exists():
         try:
-            return json_module.loads(API_KEYS_FILE.read_text(encoding="utf-8"))
+            raw = json_module.loads(API_KEYS_FILE.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                for k, v in raw.items():
+                    if k not in merged and v:
+                        merged[k] = v
         except Exception:
-            return {}
-    return {}
+            pass
+    return merged
 
 
 def save_api_keys(keys: dict) -> None:
-    API_KEYS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    API_KEYS_FILE.write_text(json_module.dumps(keys, indent=2), encoding="utf-8")
+    try:
+        from conformance.platform_config import (
+            ALL_CLOUD_PROVIDERS,
+            SecretStore,
+            load_platform_config,
+            save_platform_config,
+        )
+
+        sec = SecretStore()
+        for prov in ALL_CLOUD_PROVIDERS:
+            val = str(keys.get(prov) or "").strip()
+            if val:
+                sec.set_key(prov, val)
+            else:
+                # Only clear if explicitly absent when clearing via API
+                existing, source = sec.get_key(prov)
+                if existing and source in ("keyring", "credentials", "legacy"):
+                    sec.clear_key(prov)
+
+        cfg = load_platform_config()
+        cfg_changed = False
+        for prov in ("omnikey", "freellmapi", "openrouter"):
+            url_key = f"{prov}_base_url"
+            mod_key = f"{prov}_model"
+            if keys.get(url_key):
+                cfg.provider_urls[prov] = str(keys[url_key]).strip()
+                cfg_changed = True
+            if keys.get(mod_key):
+                cfg.provider_models[prov] = str(keys[mod_key]).strip()
+                cfg_changed = True
+            elif mod_key not in keys and prov in cfg.provider_models:
+                cfg.provider_models.pop(prov, None)
+                cfg_changed = True
+        if cfg_changed:
+            save_platform_config(cfg)
+    except Exception:
+        pass
+
+    try:
+        API_KEYS_FILE.parent.mkdir(parents=True, exist_ok=True)
+        API_KEYS_FILE.write_text(json_module.dumps(keys, indent=2), encoding="utf-8")
+    except Exception:
+        pass
 
 
 def _mask_key(val: str) -> str:
@@ -280,11 +334,14 @@ async def _stream_openai_compatible(
     provider_label: str,
     timeout_s: float = 60.0,
 ):
+    headers = {"Content-Type": "application/json"}
+    if api_key and api_key.strip():
+        headers["Authorization"] = f"Bearer {api_key.strip()}"
     async with httpx.AsyncClient() as client:
         async with client.stream(
             "POST",
             endpoint,
-            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            headers=headers,
             json={"model": model, "messages": messages, "stream": True, "temperature": temperature},
             timeout=timeout_s,
         ) as response:

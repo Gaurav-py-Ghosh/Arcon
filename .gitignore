@@ -69,6 +69,9 @@ copilot_ide/copilot_ide/
 # AI Tool Caches & Artifacts
 .claude/
 graphify-out/
+.archon/session.json
+.archon/undo_stack.json
+.archon/cache/
 
 CLAUDE.md
 

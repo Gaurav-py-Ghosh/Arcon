@@ -11,6 +11,12 @@ export function IdeDialogs() {
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const [browsing, setBrowsing] = useState(false);
   const [browseDirData, setBrowseDirData] = useState<{ current_path: string; parent_path: string | null; directories: { name: string; path: string }[] } | null>(null);
+  const [localNameInput, setLocalNameInput] = useState('vllm');
+  const [localUrlInput, setLocalUrlInput] = useState('http://127.0.0.1:8080/v1');
+  const [localModelInput, setLocalModelInput] = useState('');
+  const [localKindInput, setLocalKindInput] = useState<'openai_compat' | 'ollama'>('openai_compat');
+  const [localStatusMsg, setLocalStatusMsg] = useState('');
+  const [localEndpoints, setLocalEndpoints] = useState<Record<string, { name: string; kind: string; base_url: string; reachable: boolean; models: string[] }>>({});
 
   const handleFolderPicked = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
@@ -255,8 +261,119 @@ export function IdeDialogs() {
 
             <div className="p-4 space-y-4 max-h-[540px] overflow-y-auto custom-scrollbar">
               <p className="text-xs font-mono text-fg-subtle leading-relaxed">
-                Configure API keys for cloud LLM providers. Keys are stored persistently on the server and remain until manually cleared.
+                Configure local servers (Ollama, LM Studio, vLLM, llama.cpp — no API key needed) and cloud API keys. Saved to <code className="text-fg-soft">~/.archon/</code> across CLI, Editor, and Architect.
               </p>
+
+              {/* Local OpenAI-Compatible & Ollama Servers */}
+              <div className="border border-emerald-500/40 rounded-panel p-3 bg-canvas space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="text-sm font-mono font-bold text-fg">Local Models</span>
+                    <span className="text-xs font-mono text-fg-subtle truncate">Ollama · LM Studio · vLLM · llama.cpp (No API key)</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        const r = await fetch(`${API_BASE}/api/platform/local-endpoints`);
+                        if (r.ok) {
+                          const d = await r.json();
+                          setLocalEndpoints(d.local_endpoints || {});
+                        }
+                      } catch {}
+                    }}
+                    className="text-xs font-mono bg-raised hover:bg-selected text-fg-muted hover:text-fg px-2.5 py-1 rounded-control border border-line cursor-pointer"
+                  >
+                    Probe Local
+                  </button>
+                </div>
+                {Object.keys(localEndpoints).length > 0 && (
+                  <div className="space-y-1 text-[11px] font-mono">
+                    {Object.values(localEndpoints).map(ep => (
+                      <div key={ep.name} className="flex items-center justify-between bg-raised px-2.5 py-1 rounded-control border border-line">
+                        <span className="text-fg truncate">{ep.name} ({ep.base_url})</span>
+                        <span className={ep.reachable ? 'text-success' : 'text-fg-subtle'}>
+                          {ep.reachable ? `ONLINE (${ep.models.length})` : 'offline'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <div className="grid grid-cols-4 gap-2">
+                  <input
+                    type="text"
+                    value={localNameInput}
+                    onChange={(e) => setLocalNameInput(e.target.value)}
+                    placeholder="name (e.g. vllm)"
+                    className="bg-raised text-[11px] font-mono text-fg-soft px-2 py-1 rounded-control border border-line focus:outline-none focus:border-accent"
+                  />
+                  <input
+                    type="text"
+                    value={localUrlInput}
+                    onChange={(e) => setLocalUrlInput(e.target.value)}
+                    placeholder="http://127.0.0.1:8080/v1"
+                    className="col-span-2 bg-raised text-[11px] font-mono text-fg-soft px-2 py-1 rounded-control border border-line focus:outline-none focus:border-accent"
+                  />
+                  <select
+                    value={localKindInput}
+                    onChange={(e) => setLocalKindInput(e.target.value === 'ollama' ? 'ollama' : 'openai_compat')}
+                    className="bg-raised text-[11px] font-mono text-fg-soft px-2 py-1 rounded-control border border-line focus:outline-none focus:border-accent"
+                  >
+                    <option value="openai_compat">OpenAI API</option>
+                    <option value="ollama">Ollama</option>
+                  </select>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={localModelInput}
+                    onChange={(e) => setLocalModelInput(e.target.value)}
+                    placeholder="Optional default model ID (auto-detected if empty)"
+                    className="flex-1 bg-raised text-[11px] font-mono text-fg-soft px-2.5 py-1 rounded-control border border-line focus:outline-none focus:border-accent"
+                  />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setLocalStatusMsg('Connecting...');
+                      try {
+                        const res = await fetch(`${API_BASE}/api/platform/local-endpoints`, {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({
+                            name: localNameInput,
+                            kind: localKindInput,
+                            base_url: localUrlInput,
+                            default_model: localModelInput,
+                            activate: true,
+                          }),
+                        });
+                        const data = await res.json();
+                        if (res.ok) {
+                          setLocalStatusMsg(
+                            data.reachable
+                              ? `Connected (${(data.models || []).length} model(s))`
+                              : `Saved (${data.error || 'server offline'})`
+                          );
+                          const listRes = await fetch(`${API_BASE}/api/platform/local-endpoints`);
+                          if (listRes.ok) {
+                            setLocalEndpoints((await listRes.json()).local_endpoints || {});
+                          }
+                        } else {
+                          setLocalStatusMsg(data.detail || 'Error');
+                        }
+                      } catch {
+                        setLocalStatusMsg('Request failed');
+                      }
+                    }}
+                    className="text-xs font-mono bg-selected hover:bg-accent text-accent-fg hover:text-white px-3 py-1 rounded-control border border-accent/40 cursor-pointer"
+                  >
+                    Add & Use
+                  </button>
+                </div>
+                {localStatusMsg && (
+                  <div className="text-[11px] font-mono text-fg-muted">{localStatusMsg}</div>
+                )}
+              </div>
 
               {/* FreeLLMAPI Multi-Provider Router */}
               <div className="border border-accent/40 rounded-panel p-3 bg-canvas space-y-2">
@@ -420,7 +537,7 @@ export function IdeDialogs() {
                   <div className="flex items-center gap-2">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#818cf8" strokeWidth="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
                     <span className="text-sm font-mono font-bold text-fg">Google Gemini</span>
-                    <span className="text-xs font-mono text-fg-subtle">gemini-3.8-flash / gemini-3.5-pro / gemini-3.5-flash</span>
+                    <span className="text-xs font-mono text-fg-subtle">gemini-2.5-pro / gemini-2.5-flash / gemini-2.5-flash-lite</span>
                   </div>
                   <div className="flex items-center gap-2">
                     {apiKeyTestStatus.gemini?.status === 'ok' && (
