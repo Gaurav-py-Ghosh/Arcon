@@ -17,13 +17,13 @@ from typing import Any, Awaitable, Callable, Dict, List, Literal, Optional, Set,
 from pydantic import BaseModel, Field
 
 from conformance.checker import check_architecture
-from conformance.extraction import scan_project_ast
+from conformance.extraction import JS_TS_EXTS, SUPPORTED_SOURCE_EXTS, scan_project_ast
 from conformance.graph import build_dependency_graph, find_cycles
 from conformance.layer_matching import resolve_layer_mapping
 from conformance.llm_gateway import complete_agent_step
 
 SKIP_DIRS = {
-    ".git", ".venv", "venv", "env", "node_modules", "__pycache__", ".next", "out",
+    ".git", ".venv", "venv", "env", "node_modules", "__pycache__", ".next", "out", "coverage",
     "dist", "build", ".pytest_cache", ".mypy_cache", "chroma_db", "data",
 }
 
@@ -532,6 +532,20 @@ def search_symbols_in_workspace(
                             matched_symbols.append(f"{node.name}@L{getattr(node, 'lineno', 1)}")
             except SyntaxError:
                 pass
+        elif rel.endswith(JS_TS_EXTS):
+            ts_sym_re = re.compile(
+                r"^(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+([A-Za-z0-9_$]+)"
+                r"|^(?:export\s+)?(?:class|interface|type|enum)\s+([A-Za-z0-9_$]+)"
+                r"|^export\s+const\s+([A-Za-z0-9_$]+)\s*="
+            )
+            for idx, ln in enumerate(text.splitlines(), 1):
+                m = ts_sym_re.search(ln.strip())
+                if not m:
+                    continue
+                sym_name = m.group(1) or m.group(2) or m.group(3)
+                if sym_name and any(t in sym_name.lower() for t in terms):
+                    score += 5
+                    matched_symbols.append(f"{sym_name}@L{idx}")
         low_text = text.lower()
         for t in terms:
             if t in low_text:
@@ -551,7 +565,7 @@ def search_symbols_in_workspace(
     return [h for _s, h in hits[:max_hits]]
 
 
-def _resolve_blueprint_json(blueprint: str) -> Tuple[Path, Dict[str, Any]]:
+def _resolve_blueprint_json(blueprint: str, workspace: Optional[Path] = None) -> Tuple[Path, Dict[str, Any]]:
     fixtures_dir = Path(__file__).resolve().parent / "fixtures"
     bp_map = {
         "clean": "clean_architecture.json",
@@ -564,10 +578,20 @@ def _resolve_blueprint_json(blueprint: str) -> Tuple[Path, Dict[str, Any]]:
         "layered_architecture": "layered_architecture.json",
     }
     clean_bp = (blueprint or "clean").strip()
+    if workspace is not None and clean_bp.lower() in ("", "auto", "clean"):
+        ws_rules = Path(workspace).resolve() / ".archon" / "ruleset.json"
+        if ws_rules.is_file():
+            try:
+                return ws_rules, json.loads(ws_rules.read_text(encoding="utf-8"))
+            except Exception:
+                pass
     cand = fixtures_dir / bp_map.get(clean_bp.lower(), clean_bp)
     if not cand.is_file():
         cand = Path(clean_bp) if Path(clean_bp).is_file() else (fixtures_dir / "clean_architecture.json")
     return cand, json.loads(cand.read_text(encoding="utf-8"))
+
+
+_GUARD_CONFIG_NAMES = {"tsconfig.json", "tsconfig.base.json", "jsconfig.json"}
 
 
 def check_architecture_on_overlay(
@@ -577,39 +601,43 @@ def check_architecture_on_overlay(
 ) -> Dict[str, Any]:
     """Run deterministic AST conformance against the overlayed workspace in an isolated temp mirror."""
     root = Path(workspace).resolve()
-    ruleset_path, ruleset = _resolve_blueprint_json(blueprint)
+    ruleset_path, ruleset = _resolve_blueprint_json(blueprint, workspace=root)
 
     with tempfile.TemporaryDirectory(prefix="archon_guard_") as td:
         tmp_root = Path(td)
-        py_count = 0
+        src_count = 0
         for dirpath, dirnames, filenames in os.walk(root):
             dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")]
             for fn in filenames:
-                if fn.endswith(".py"):
+                if fn.endswith(SUPPORTED_SOURCE_EXTS) or fn in _GUARD_CONFIG_NAMES:
                     src = Path(dirpath) / fn
                     rel = src.relative_to(root)
                     dest = tmp_root / rel
                     dest.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(src, dest)
-                    py_count += 1
+                    if fn.endswith(SUPPORTED_SOURCE_EXTS):
+                        src_count += 1
 
         for rel, content in overlay.staged.items():
-            if rel.endswith(".py"):
+            if rel.endswith(SUPPORTED_SOURCE_EXTS) or Path(rel).name in _GUARD_CONFIG_NAMES:
                 dest = tmp_root / rel
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_text(content, encoding="utf-8")
-                py_count += 1
+                if rel.endswith(SUPPORTED_SOURCE_EXTS):
+                    src_count += 1
 
-        if py_count == 0:
+        if src_count == 0:
             return {"score": 100.0, "violations": [], "cycles": [], "checked_edges": 0}
 
-        deps, _m2f, _cr = scan_project_ast(str(tmp_root))
+        deps, m2f, _cr = scan_project_ast(str(tmp_root))
         G = build_dependency_graph(deps)
         internal = [n for n, d in G.nodes(data=True) if d.get("node_type") == "internal" or d.get("type") == "internal"]
         if not internal:
             return {"score": 100.0, "violations": [], "cycles": [], "checked_edges": 0}
         mapping = resolve_layer_mapping(internal, ruleset, str(ruleset_path), provider="none", root_dir=str(tmp_root))
         report = check_architecture(G=G, mapping=mapping, ruleset=ruleset)
+        for v in report.violations:
+            v.source_file = m2f.get(v.source_module) or v.source_file
         cycles = find_cycles(G)
         return {
             "score": float(report.score),
@@ -844,14 +872,14 @@ async def run_agent_turn(
 
             if tool_name == "write_file":
                 raw_p = str(args.get("path") or "")
-                if raw_p.endswith(".py"):
+                if raw_p.endswith(SUPPORTED_SOURCE_EXTS):
                     _ensure_baseline()
                 rel = overlay.stage_write(raw_p, str(args.get("content") or ""), str(args.get("summary") or ""))
                 return f"write_file({rel})", f"Staged write to {rel} ({len(overlay.staged[rel])} chars).", True
 
             if tool_name == "edit_file":
                 raw_p = str(args.get("path") or "")
-                if raw_p.endswith(".py"):
+                if raw_p.endswith(SUPPORTED_SOURCE_EXTS):
                     _ensure_baseline()
                 diff_body = str(args.get("diff_or_content") or args.get("content") or "")
                 rel, ok, msg = overlay.stage_edit(raw_p, diff_body, str(args.get("summary") or ""))
@@ -998,9 +1026,9 @@ async def run_agent_turn(
         else:
             final_reply = strip_action_blocks(content) or content
 
-        # Live AST Conformance Self-Check Gate when .py files were staged
-        staged_py = [rel for rel in overlay.staged if rel.endswith(".py")]
-        if staged_py and not repair_attempted:
+        # Live AST Conformance Self-Check Gate when supported source files were staged
+        staged_sources = [rel for rel in overlay.staged if rel.endswith(SUPPORTED_SOURCE_EXTS)]
+        if staged_sources and not repair_attempted:
             _ensure_baseline()
             emit({"tool": "check_architecture", "status": "running", "summary": f"Checking AST conformance ({blueprint})..."})
             latest_conformance = check_architecture_on_overlay(root, overlay, blueprint=blueprint)
@@ -1044,7 +1072,7 @@ async def run_agent_turn(
                 final_reply = ""
                 continue
             emit({"tool": "check_architecture", "status": "done", "summary": f"Conformance guard passed ({latest_conformance['score']:.1f}%)"})
-        elif staged_py and repair_attempted:
+        elif staged_sources and repair_attempted:
             latest_conformance = check_architecture_on_overlay(root, overlay, blueprint=blueprint)
 
         break

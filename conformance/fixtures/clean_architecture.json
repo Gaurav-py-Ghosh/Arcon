@@ -16,13 +16,13 @@
     },
     {
       "name": "Presentation",
-      "description": "The delivery mechanism. Handles HTTP requests, GraphQL resolvers, web sockets, or CLI commands. Translates user input into Application use cases.",
-      "match_patterns": ["*.api.*", "*.routes.*", "*.views.*", "*.cli.*"]
+      "description": "The delivery mechanism. Handles HTTP requests, GraphQL resolvers, web sockets, UI components, or CLI commands. Translates user input into Application use cases.",
+      "match_patterns": ["*.api.*", "*.routes.*", "*.views.*", "*.cli.*", "*.components.*", "*.pages.*", "*.controllers.*", "*.ui.*"]
     },
     {
       "name": "Infrastructure",
-      "description": "Implementation details. Database connections (SQLAlchemy), external API integrations, caching (Redis), file system access, and messaging queues.",
-      "match_patterns": ["*.db.*", "*.repositories.*", "*.integrations.*"]
+      "description": "Implementation details. Database connections (SQLAlchemy), external API integrations, HTTP clients, caching (Redis), file system access, and messaging queues.",
+      "match_patterns": ["*.db.*", "*.repositories.*", "*.integrations.*", "*.adapters.*", "*.clients.*"]
     }
   ],
   "rules": [

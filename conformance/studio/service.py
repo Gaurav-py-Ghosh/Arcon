@@ -5,6 +5,7 @@ Produces payload for the 60 FPS HTML5 Canvas engine and Next.js HUD.
 
 import ast
 import os
+import re
 import sys
 import math
 from pathlib import Path
@@ -42,17 +43,25 @@ LAYER_COLORS = {
 
 
 def is_composition_root_file(file_path: Path, rel_path: str) -> bool:
-    """True when `rel_path` is a thin process startup entrypoint (`main.py` wiring outer layers)."""
-    if Path(rel_path).name != "main.py" or not file_path.exists():
+    """True when `rel_path` is a thin process startup entrypoint (`main.py` or `main.ts`/`main.tsx`/`index.tsx`)."""
+    name = Path(rel_path).name
+    if name not in ("main.py", "main.ts", "main.tsx", "index.tsx") or not file_path.exists():
         return False
     try:
         src = file_path.read_text(encoding="utf-8", errors="ignore")
-        non_empty = [ln for ln in src.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+        if name == "main.py":
+            non_empty = [ln for ln in src.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+            if len(non_empty) > 45:
+                return False
+            tree = ast.parse(src)
+            has_defs = any(isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) for n in tree.body)
+            return ("__main__" in src) and not has_defs
+        non_empty = [ln for ln in src.splitlines() if ln.strip() and not ln.strip().startswith("//")]
         if len(non_empty) > 45:
             return False
-        tree = ast.parse(src)
-        has_defs = any(isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) for n in tree.body)
-        return ("__main__" in src) and not has_defs
+        has_startup = any(m in src for m in ("createRoot(", "ReactDOM.render(", ".listen("))
+        has_exports = bool(re.search(r"^\s*export\s+(?:async\s+)?(?:class|function)\b", src, re.MULTILINE))
+        return has_startup and not has_exports
     except Exception:
         return False
 

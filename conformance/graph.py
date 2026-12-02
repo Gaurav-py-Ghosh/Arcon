@@ -13,6 +13,10 @@ STDLIB_MODULES = {
     "enum", "dataclasses", "contextlib", "weakref", "gc", "platform",
     "unittest", "http", "urllib", "email", "html", "xml", "csv", "sqlite3",
     "base64", "binascii", "codecs", "locale", "gettext", "argparse", "textwrap",
+    # Node.js built-ins (avoiding overloaded names like "domain", "util", "module", "process")
+    "assert", "buffer", "child_process", "crypto", "dgram", "dns", "events",
+    "fs", "http2", "https", "net", "perf_hooks", "querystring", "readline",
+    "stream", "timers", "tls", "tty", "url", "v8", "vm", "worker_threads", "zlib",
 }
 
 def _resolve_internal_target(
@@ -53,24 +57,28 @@ def build_dependency_graph(dependencies: Dict[str, Set[str]]) -> nx.DiGraph:
             G.add_node(source_module, node_type="internal")
             
         for target_module in imports:
-            # Strip sub-modules to get root package: "os.path" -> "os"
-            root_import = target_module.split(".")[0]
-            
+            # Strip Python sub-modules to get root package ("os.path" -> "os"), but keep npm package names intact
+            if "@" in target_module or "/" in target_module or "-" in target_module:
+                root_import = target_module
+            else:
+                root_import = target_module.split(".")[0]
+
             # Extract line number and code snippet if available
             meta = imports.get(target_module, {}) if isinstance(imports, dict) else {}
             line_no = meta.get("line_number")
             snippet = meta.get("code_snippet")
-            
+
             target_key = _resolve_internal_target(source_module, target_module, internal_modules, package_roots)
             if target_key is not None:
                 # It's an internal project file - draw the edge
                 G.add_node(target_key, node_type="internal")
                 G.add_edge(source_module, target_key, line_number=line_no, code_snippet=snippet)
-            elif root_import in STDLIB_MODULES:
-                # It's a Python standard library module
-                if not G.has_node(root_import):
-                    G.add_node(root_import, node_type="stdlib")
-                G.add_edge(source_module, root_import, line_number=line_no, code_snippet=snippet)
+            elif target_module.startswith("node:") or root_import in STDLIB_MODULES:
+                # It's a Python or Node standard library module
+                std_key = root_import[5:] if root_import.startswith("node:") else root_import
+                if not G.has_node(std_key):
+                    G.add_node(std_key, node_type="stdlib")
+                G.add_edge(source_module, std_key, line_number=line_no, code_snippet=snippet)
             else:
                 # Avoid attaching an unresolved dotted sub-project import onto an unrelated root internal script.
                 ext_key = target_module if root_import in internal_modules else root_import

@@ -16,7 +16,7 @@ if hasattr(sys.stdout, "reconfigure"):
 
 load_dotenv()
 
-from conformance.extraction import extract_project_dependencies
+from conformance.extraction import extract_project_dependencies, scan_project_ast
 from conformance.graph import build_dependency_graph
 from conformance.checker import check_architecture, ConformanceReport
 from conformance.layer_matching import resolve_layer_mapping as _shared_resolve_layer_mapping
@@ -145,7 +145,9 @@ def export_report(report: ConformanceReport, ruleset: Dict[str, Any], target_dir
                 md_content += f"<details open>\n"
                 md_content += f"<summary><b>Violation #{idx}: {v.source_module} ({v.source_layer}) ➔ {v.target_module} ({v.target_layer})</b></summary>\n\n"
                 if v.line_number and v.code_snippet:
-                    md_content += f"**Offending Code** `{line_info}`:\n```python\n{v.code_snippet}\n```\n\n"
+                    src_f = (v.source_file or "").lower()
+                    fence = "typescript" if src_f.endswith((".ts", ".tsx")) else ("javascript" if src_f.endswith((".js", ".jsx", ".mjs", ".cjs")) else "python")
+                    md_content += f"**Offending Code** `{line_info}`:\n```{fence}\n{v.code_snippet}\n```\n\n"
                 md_content += f"**🧠 Architectural Hazard (XAI):**\n> {v.explanation or v.reason}\n\n"
                 md_content += f"**💡 Recommended Remediation:**\n> {v.remediation or 'Invert or decouple this dependency.'}\n\n"
                 md_content += f"</details>\n\n"
@@ -354,9 +356,9 @@ def check_command(target: Optional[str], repo: Optional[str], rules: str, provid
 
     # 2. Extract AST dependencies
     click.echo(f"🔍 Scanning codebase AST: {click.style(os.path.abspath(codebase_path), bold=True)}")
-    raw_deps = extract_project_dependencies(codebase_path, exclude_dirs=list(exclude))
+    raw_deps, module_to_file, _comp_roots = scan_project_ast(codebase_path, exclude_dirs=list(exclude))
     if not raw_deps:
-        click.secho(f"⚠️  No Python source files found in {repo}.", fg="yellow")
+        click.secho(f"⚠️  No supported source files (.py, .ts, .tsx, .js, .jsx) found in {codebase_path}.", fg="yellow")
         sys.exit(0)
 
     # 3. Build graph
@@ -371,6 +373,8 @@ def check_command(target: Optional[str], repo: Optional[str], rules: str, provid
 
     # 5. Run deterministic checker
     report = check_architecture(G=G, mapping=mapping, ruleset=rules_data)
+    for v in report.violations:
+        v.source_file = module_to_file.get(v.source_module) or v.source_file
 
     # 6. Format and display results
     click.secho("\n------------------------------------------------------------------------", fg="blue")

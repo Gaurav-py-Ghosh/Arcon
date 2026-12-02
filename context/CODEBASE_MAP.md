@@ -9,7 +9,7 @@ File-by-file navigation index for Archon on branch `main`. Update this file when
 ### `conformance/` — Deterministic Architecture & Conformance Engine
 - [conformance/__init__.py](file:///home/zelvis/Projects/Archon/conformance/__init__.py) — Package exports for schemas, extraction, graph/cycles, checker, and visualization.
 - [conformance/schemas.py](file:///home/zelvis/Projects/Archon/conformance/schemas.py) — Pydantic ruleset & conformance contracts (`LayerRule`, `ArchitectureContract`, `ModuleClassification`, `Violation`, `ConformanceReport`).
-- [conformance/extraction.py](file:///home/zelvis/Projects/Archon/conformance/extraction.py) — Single-pass Python AST import/class/function & composition-root extractor (`scan_project_ast()`, `extract_dependencies()`).
+- [conformance/extraction.py](file:///home/zelvis/Projects/Archon/conformance/extraction.py) — Polyglot Python AST + TypeScript/JavaScript import/re-export extractor with `tsconfig.json`/`jsconfig.json` path resolution and composition-root detection (`scan_project_ast()`, `extract_project_dependencies()`, `iter_project_files()`).
 - [conformance/graph.py](file:///home/zelvis/Projects/Archon/conformance/graph.py) — NetworkX DiGraph builder and Tarjan SCC fast-path `find_cycles(max_cycles=100)`.
 - [conformance/checker.py](file:///home/zelvis/Projects/Archon/conformance/checker.py) — Deterministic contract validation, layer boundary checks, and health score calculation.
 - [conformance/layer_matching.py](file:///home/zelvis/Projects/Archon/conformance/layer_matching.py) — Pre-compiled pattern matchers (`compile_layer_matchers`, `match_layer_by_patterns`, `heuristic_layer_classify`, `resolve_layer_mapping`).
@@ -55,7 +55,7 @@ File-by-file navigation index for Archon on branch `main`. Update this file when
 - [cli/runner/server.py](file:///home/zelvis/Projects/Archon/cli/runner/server.py) — Local aiohttp WebSocket PTY & GitHub token bridge (`127.0.0.1:7337`).
 - [cli/runner/pty_session.py](file:///home/zelvis/Projects/Archon/cli/runner/pty_session.py) — PTY child shell lifecycle manager.
 - [cli/runner/token_store.py](file:///home/zelvis/Projects/Archon/cli/runner/token_store.py) — Keyring / `~/.archon` token persistence.
-- [cli/tests/](file:///home/zelvis/Projects/Archon/cli/tests) — Tests: `test_ci_heal.py`, `test_platform_milestone1.py`, `test_platform_milestone2.py`, `test_runner.py`, `test_tui.py`.
+- [cli/tests/](file:///home/zelvis/Projects/Archon/cli/tests) — Tests: `test_ci_heal.py`, `test_platform_milestone1.py`, `test_platform_milestone2.py`, `test_platform_milestone3.py`, `test_runner.py`, `test_tui.py`.
 
 ### `docs/`
 - [docs/PLATFORM_ARCHITECTURE.md](file:///home/zelvis/Projects/Archon/docs/PLATFORM_ARCHITECTURE.md) — Target local-first platform design decisions and 4-milestone roadmap.

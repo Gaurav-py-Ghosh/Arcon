@@ -12,13 +12,14 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from conformance.extraction import JS_TS_EXTS
 from conformance.healing.guardrails import check_patch_file, resolve_safe_subpath
 from conformance.healing.schemas import FileDiffPreview, FilePatch, VerificationResult
 from conformance.studio.service import ConformanceService, is_composition_root_file
 
 SANDBOX_ROOT = Path(tempfile.gettempdir()) / "archon_heal_sandbox"
 _SKIP_DIR_NAMES = {
-    "__pycache__", ".git", ".venv", "venv", "node_modules", ".next",
+    "__pycache__", ".git", ".venv", "venv", "node_modules", ".next", "out", "coverage",
     ".pytest_cache", ".mypy_cache", ".ruff_cache", "conformance_sessions",
     "dist", "build", "graphify-out", ".turbo", "htmlcov", ".idea", ".vscode",
 }
@@ -60,9 +61,14 @@ def violation_id_of(v: Dict[str, Any]) -> str:
 
 
 def module_to_relpath(codebase: Path, module: str) -> Optional[str]:
-    """Return codebase-relative file path for an internal Python module if it exists on disk."""
+    """Return codebase-relative file path for an internal Python or JS/TS module if it exists on disk."""
     base = codebase.joinpath(*module.split("."))
-    for cand in (base.with_suffix(".py"), base / "__init__.py"):
+    candidates: List[Path] = [base.with_suffix(".py"), base / "__init__.py"]
+    for ext in JS_TS_EXTS:
+        candidates.append(base.with_suffix(ext))
+    for ext in JS_TS_EXTS:
+        candidates.append(base / f"index{ext}")
+    for cand in candidates:
         if cand.exists():
             return cand.relative_to(codebase).as_posix()
     return None

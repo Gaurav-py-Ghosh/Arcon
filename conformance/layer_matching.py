@@ -50,15 +50,33 @@ def heuristic_layer_classify(module_name: str) -> str:
 
     explicit = {
         "domain": "Domain",
+        "entities": "Domain",
         "application": "Application",
+        "use_cases": "Application",
+        "usecases": "Application",
         "presentation": "Presentation",
+        "components": "Presentation",
+        "pages": "Presentation",
+        "views": "Presentation",
+        "controllers": "Presentation",
         "infrastructure": "Infrastructure",
+        "repositories": "Infrastructure",
+        "adapters": "Infrastructure",
     }
     for part in parts[:-1] + [base]:
         if part in explicit:
             return explicit[part]
 
-    if "tests" in parts[:-1] or "test" in parts[:-1] or base.startswith("test_") or base.endswith("_test") or base == "conftest":
+    if (
+        "tests" in parts[:-1]
+        or "test" in parts[:-1]
+        or "__tests__" in parts[:-1]
+        or (len(parts) >= 2 and parts[-1] in ("test", "spec"))
+        or base.startswith("test_")
+        or base.endswith("_test")
+        or base.endswith("_spec")
+        or base == "conftest"
+    ):
         return "Application"
 
     if base in ["app", "main", "cli", "interactive_cli"] and any(k in full for k in ["ui", "frontend", "cli"]):
@@ -71,6 +89,8 @@ def heuristic_layer_classify(module_name: str) -> str:
         return "Infrastructure"
     if any(k in base for k in ["monitor", "telemetry", "log", "trace", "health"]):
         return "Observability"
+    if any(k in base for k in ["component", "page", "view", "controller", "modal", "dialog", "widget", "screen"]):
+        return "Presentation"
 
     return "Application"
 
