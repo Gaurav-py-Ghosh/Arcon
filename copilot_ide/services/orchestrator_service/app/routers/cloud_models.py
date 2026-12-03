@@ -449,6 +449,18 @@ class WorkspaceSessionUpdateRequest(BaseModel):
     chat_history: Optional[list] = None
 
 
+class PlatformInitRequest(BaseModel):
+    target_path: Optional[str] = None
+    create_dir: bool = True
+    project_name: Optional[str] = None
+    blueprint: str = "clean"
+    stack: str = "python"
+    prompt: Optional[str] = None
+    arcgen_graph: Optional[dict] = None
+    model: Optional[str] = None
+    overwrite: bool = False
+
+
 @router.get("/api/platform/config")
 def get_platform_config_route():
     from conformance.platform_config import SecretStore, load_platform_config
@@ -632,3 +644,38 @@ def update_platform_session_route(req: WorkspaceSessionUpdateRequest):
         sess.chat_history = req.chat_history
     save_workspace_session(ws, sess)
     return {"status": "saved", "session": sess.model_dump(mode="json")}
+
+
+@router.post("/api/platform/init")
+async def platform_init_route(req: PlatformInitRequest):
+    """Initialize `.archon/ruleset.json`, optionally scaffold starter code, and sync Studio conformance state."""
+    from conformance.scaffolder import init_workspace_async
+    from conformance.studio.service import ConformanceService
+    from ..services.workspace_paths import add_recent_project, get_active_workspace_root, set_active_workspace_root
+
+    if req.target_path and req.target_path.strip():
+        target = Path(req.target_path.strip()).expanduser().resolve()
+        if not target.exists():
+            if not req.create_dir:
+                raise HTTPException(status_code=404, detail=f"Target directory does not exist: {target}")
+            target.mkdir(parents=True, exist_ok=True)
+        set_active_workspace_root(target)
+        add_recent_project(str(target).replace("\\", "/"))
+    else:
+        target = get_active_workspace_root()
+
+    res = await init_workspace_async(
+        target_dir=target,
+        project_name=req.project_name,
+        blueprint=req.blueprint,
+        stack=req.stack,
+        prompt=req.prompt,
+        arcgen_graph=req.arcgen_graph,
+        model_spec=req.model,
+        overwrite=req.overwrite,
+    )
+    try:
+        ConformanceService(str(target)).run_audit(target_path=str(target), blueprint_id="workspace")
+    except Exception:
+        pass
+    return res.model_dump(mode="json")

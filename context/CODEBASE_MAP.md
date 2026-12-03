@@ -20,6 +20,7 @@ File-by-file navigation index for Archon on branch `main`. Update this file when
 - [conformance/platform_config.py](file:///home/zelvis/Projects/Archon/conformance/platform_config.py) — Unified `~/.archon/config.toml` + per-project `.archon/config.toml` loader/saver, `SecretStore` (OS keyring + `0o600` credentials), `LocalEndpointConfig`, and `WorkspaceSession` (`<workspace>/.archon/session.json`).
 - [conformance/llm_gateway.py](file:///home/zelvis/Projects/Archon/conformance/llm_gateway.py) — Unified Cloud + Local (Ollama, LM Studio, OpenAI-compatible) model discovery, dual native-tool/XML `complete_agent_step()`, and streaming chat gateway.
 - [conformance/agent_harness.py](file:///home/zelvis/Projects/Archon/conformance/agent_harness.py) — Shared coding agent harness (`list_files`, `read_file`, `write_file`, `edit_file`, `search_symbols`, `run_command`, `check_architecture`), 3-tier `SEARCH/REPLACE` + XML parser, live AST conformance guard, and undo checkpoints.
+- [conformance/scaffolder.py](file:///home/zelvis/Projects/Archon/conformance/scaffolder.py) — Workspace initializer & polyglot scaffolder (`build_project_ruleset()`, `build_starter_files()`, `init_workspace()`, `init_workspace_async()`) for `.archon/ruleset.json` + Python/TS/Fullstack projects.
 - [conformance/visualize.py](file:///home/zelvis/Projects/Archon/conformance/visualize.py) — Interactive vis-network HTML audit report renderer.
 - [conformance/fixtures/](file:///home/zelvis/Projects/Archon/conformance/fixtures) — Canonical ruleset JSON contracts: `archon_architecture.json`, `clean_architecture.json`, `layered_architecture.json`, `mvc_architecture.json`.
 
@@ -55,7 +56,7 @@ File-by-file navigation index for Archon on branch `main`. Update this file when
 - [cli/runner/server.py](file:///home/zelvis/Projects/Archon/cli/runner/server.py) — Local aiohttp WebSocket PTY & GitHub token bridge (`127.0.0.1:7337`).
 - [cli/runner/pty_session.py](file:///home/zelvis/Projects/Archon/cli/runner/pty_session.py) — PTY child shell lifecycle manager.
 - [cli/runner/token_store.py](file:///home/zelvis/Projects/Archon/cli/runner/token_store.py) — Keyring / `~/.archon` token persistence.
-- [cli/tests/](file:///home/zelvis/Projects/Archon/cli/tests) — Tests: `test_ci_heal.py`, `test_platform_milestone1.py`, `test_platform_milestone2.py`, `test_platform_milestone3.py`, `test_runner.py`, `test_tui.py`.
+- [cli/tests/](file:///home/zelvis/Projects/Archon/cli/tests) — Tests: `test_ci_heal.py`, `test_platform_milestone1.py`, `test_platform_milestone2.py`, `test_platform_milestone3.py`, `test_platform_milestone4.py`, `test_runner.py`, `test_tui.py`.
 
 ### `docs/`
 - [docs/PLATFORM_ARCHITECTURE.md](file:///home/zelvis/Projects/Archon/docs/PLATFORM_ARCHITECTURE.md) — Target local-first platform design decisions and 4-milestone roadmap.

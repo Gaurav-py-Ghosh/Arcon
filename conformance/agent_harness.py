@@ -578,7 +578,7 @@ def _resolve_blueprint_json(blueprint: str, workspace: Optional[Path] = None) ->
         "layered_architecture": "layered_architecture.json",
     }
     clean_bp = (blueprint or "clean").strip()
-    if workspace is not None and clean_bp.lower() in ("", "auto", "clean"):
+    if workspace is not None and clean_bp.lower() in ("", "auto", "clean", "clean_architecture", "workspace"):
         ws_rules = Path(workspace).resolve() / ".archon" / "ruleset.json"
         if ws_rules.is_file():
             try:
@@ -598,10 +598,15 @@ def check_architecture_on_overlay(
     workspace: Path,
     overlay: HarnessOverlay,
     blueprint: str = "clean",
+    ruleset_override: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Run deterministic AST conformance against the overlayed workspace in an isolated temp mirror."""
     root = Path(workspace).resolve()
-    ruleset_path, ruleset = _resolve_blueprint_json(blueprint, workspace=root)
+    if ruleset_override is not None:
+        ruleset_path = root / ".archon" / "ruleset.json"
+        ruleset = ruleset_override
+    else:
+        ruleset_path, ruleset = _resolve_blueprint_json(blueprint, workspace=root)
 
     with tempfile.TemporaryDirectory(prefix="archon_guard_") as td:
         tmp_root = Path(td)

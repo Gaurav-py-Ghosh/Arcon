@@ -17,6 +17,11 @@ export function IdeDialogs() {
   const [localKindInput, setLocalKindInput] = useState<'openai_compat' | 'ollama'>('openai_compat');
   const [localStatusMsg, setLocalStatusMsg] = useState('');
   const [localEndpoints, setLocalEndpoints] = useState<Record<string, { name: string; kind: string; base_url: string; reachable: boolean; models: string[] }>>({});
+  const [initBlueprint, setInitBlueprint] = useState<'clean' | 'layered' | 'mvc'>('clean');
+  const [initStack, setInitStack] = useState<'python' | 'ts' | 'fullstack' | 'none'>('python');
+  const [initPrompt, setInitPrompt] = useState('');
+  const [initializingApp, setInitializingApp] = useState(false);
+  const [initError, setInitError] = useState('');
 
   const handleFolderPicked = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
@@ -206,6 +211,89 @@ export function IdeDialogs() {
                   )}
                 </div>
               )}
+            </div>
+
+            <div className="space-y-2 border-t border-line-subtle pt-3">
+              <div className="text-xs font-mono text-fg-subtle uppercase tracking-wider">
+                Scaffold / Initialize Architecture (archon init)
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <select
+                  aria-label="Architecture Blueprint"
+                  value={initBlueprint}
+                  onChange={(e) => setInitBlueprint(e.target.value as 'clean' | 'layered' | 'mvc')}
+                  className="bg-canvas border border-line rounded-control px-2.5 py-1.5 text-xs font-mono text-fg focus:outline-none focus:border-accent"
+                >
+                  <option value="clean">Clean Architecture</option>
+                  <option value="layered">Layered (3-Tier)</option>
+                  <option value="mvc">MVC</option>
+                </select>
+                <select
+                  aria-label="Target Stack"
+                  value={initStack}
+                  onChange={(e) => setInitStack(e.target.value as 'python' | 'ts' | 'fullstack' | 'none')}
+                  className="bg-canvas border border-line rounded-control px-2.5 py-1.5 text-xs font-mono text-fg focus:outline-none focus:border-accent"
+                >
+                  <option value="python">Python</option>
+                  <option value="ts">TypeScript / React</option>
+                  <option value="fullstack">Fullstack (Python + TS)</option>
+                  <option value="none">Contract Only (.archon/ruleset.json)</option>
+                </select>
+              </div>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={initPrompt}
+                  onChange={(e) => setInitPrompt(e.target.value)}
+                  placeholder="Optional app prompt (e.g. FastAPI invoice service)"
+                  className="flex-1 bg-canvas border border-line rounded-control px-3 py-1.5 text-xs font-mono text-fg focus:outline-none focus:border-accent"
+                />
+                <button
+                  type="button"
+                  disabled={initializingApp}
+                  onClick={async () => {
+                    setInitializingApp(true);
+                    setInitError('');
+                    try {
+                      const res = await fetch(`${API_BASE}/api/platform/init`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          target_path: projectPathInput.trim() || undefined,
+                          create_dir: true,
+                          blueprint: initBlueprint,
+                          stack: initStack,
+                          prompt: initPrompt.trim() || undefined,
+                        }),
+                      });
+                      const data = await res.json().catch(() => ({}));
+                      if (!res.ok) {
+                        setInitError(data.detail || `Init failed (${res.status})`);
+                        return;
+                      }
+                      const targetWs = data.workspace_path || projectPathInput.trim();
+                      if (targetWs) {
+                        await handleOpenProject(targetWs, false);
+                      }
+                      const firstFile = data.created_files?.[0] || '.archon/ruleset.json';
+                      if (firstFile) {
+                        await handleOpenFile(firstFile);
+                      }
+                      window.dispatchEvent(new CustomEvent('archon:workspace-mutated'));
+                      setShowOpenProjectModal(false);
+                    } catch (err) {
+                      setInitError(String(err));
+                    } finally {
+                      setInitializingApp(false);
+                    }
+                  }}
+                  className="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white px-3 py-1.5 rounded-control text-xs font-mono font-semibold cursor-pointer flex items-center gap-1.5 flex-shrink-0"
+                >
+                  <Icons.Sparkles />
+                  <span>{initializingApp ? 'Initializing...' : 'Initialize & Scaffold'}</span>
+                </button>
+              </div>
+              {initError && <div className="text-xs font-mono text-danger-fg">{initError}</div>}
             </div>
 
             {recentProjects.length > 0 && (

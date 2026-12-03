@@ -14,6 +14,7 @@ import { saveGitHubToken, takeLegacyToken } from '@/lib/runner';
 import { useRunner } from '../../components/workspace/useRunner';
 import { IdeContext, Ide, IdeProps } from './IdeContext';
 import { useIdeStore } from './useIdeStore';
+import { mapSessionMarkers } from './violationUtils';
 import { useApiKeys } from './useApiKeys';
 import { useEditorActions } from './useEditorActions';
 import { useProjectActions } from './useProjectActions';
@@ -53,6 +54,7 @@ function VSCodeAgentIDE(props: IdeProps) {
     handleOpenFile,
     isGitHubWorkspace,
     knowledgeGraphData,
+    liveConformance,
     selectedModel,
     setActiveFlowSequence,
     setActiveFlowSteps,
@@ -66,12 +68,15 @@ function VSCodeAgentIDE(props: IdeProps) {
     setGithubToken,
     setIsGitHubWorkspace,
     setKnowledgeGraphData,
+    setLiveConformance,
     setOpenTabs,
+    setRightPanelTab,
     setShowAutoForkModal,
     setShowBottomPanel,
     setShowGitHubModal,
     setShowIndexDrawer,
     setShowKnowledgeGraph,
+    setViolationMarkers,
     setWorkspaceTree,
     showAutoForkModal,
     showBottomPanel,
@@ -97,6 +102,49 @@ function VSCodeAgentIDE(props: IdeProps) {
     if (!deepLinkDone.current || isGitHubWorkspace) return;
     replaceQuery({ project: currentProjectPath || undefined, file: activeTabPath || undefined });
   }, [currentProjectPath, activeTabPath, isGitHubWorkspace]);
+
+  // Continuous background AST conformance guard: re-runs automatically after saves/agent edits/undo
+  useEffect(() => {
+    if (!currentProjectPath || isGitHubWorkspace) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let cancelled = false;
+
+    const runLiveCheck = async () => {
+      try {
+        const res = await fetch(`${apiBase}/api/conformance/audit`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ target_path: currentProjectPath }),
+        });
+        if (!res.ok || cancelled) return;
+        const data = await res.json();
+        if (cancelled) return;
+        setViolationMarkers(mapSessionMarkers(data));
+        setLiveConformance({
+          score: Number(data?.metrics?.healthScore ?? 100),
+          violations: Number(data?.metrics?.totalViolations ?? 0),
+          cycles: Number(data?.metrics?.cyclesCount ?? 0),
+          blueprint: String(data?.blueprint?.name || data?.blueprint?.id || 'Workspace'),
+        });
+        window.dispatchEvent(new CustomEvent('archon:audit-completed', { detail: data }));
+      } catch {
+        // offline
+      }
+    };
+
+    const scheduleCheck = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => { void runLiveCheck(); }, 250);
+    };
+
+    scheduleCheck();
+    window.addEventListener('archon:workspace-mutated', scheduleCheck);
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+      window.removeEventListener('archon:workspace-mutated', scheduleCheck);
+    };
+  }, [apiBase, currentProjectPath, isGitHubWorkspace, setLiveConformance, setViolationMarkers]);
 
   // A token older versions left in localStorage: give it to the runner, or keep it in memory for this tab
   const runner = useRunner();
@@ -154,6 +202,23 @@ function VSCodeAgentIDE(props: IdeProps) {
         </div>
 
         <div className="flex items-center gap-4">
+          {liveConformance && (
+            <button
+              onClick={() => setRightPanelTab('conformance')}
+              title={`${liveConformance.blueprint}: ${liveConformance.violations} violation(s), ${liveConformance.cycles} cycle(s)`}
+              className={`cursor-pointer flex items-center gap-1 px-1.5 py-0.5 rounded transition-colors ${
+                liveConformance.violations === 0 && liveConformance.cycles === 0
+                  ? 'text-success hover:bg-surface'
+                  : 'text-[#e8ff00] hover:bg-surface font-semibold'
+              }`}
+            >
+              <span>
+                {liveConformance.violations === 0 && liveConformance.cycles === 0
+                  ? `✓ Arch: ${Math.round(liveConformance.score)}%`
+                  : `⚠ Arch: ${Math.round(liveConformance.score)}% (${liveConformance.violations})`}
+              </span>
+            </button>
+          )}
           <button
             onClick={() => setShowBottomPanel(!showBottomPanel)}
             className="hover:text-fg-soft cursor-pointer flex items-center gap-1"
@@ -162,7 +227,7 @@ function VSCodeAgentIDE(props: IdeProps) {
             <span>{showBottomPanel ? '▾ Panel' : '▸ Panel'}</span>
           </button>
           <span className="text-success flex items-center gap-1">
-            ● Archon: {selectedModel} (GPU)
+            ● Archon: {selectedModel}
           </span>
         </div>
       </div>

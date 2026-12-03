@@ -11,8 +11,8 @@
     },
     {
       "name": "Application",
-      "description": "Workflows and high-level use-case orchestration: Self-Healing autonomous remediation agent (healing.*), violation assessor, layer matching orchestrator, and Studio services.",
-      "match_patterns": ["*healing*", "*assessor_agent*", "*studio*", "*layer_matching*", "*agent_harness*"]
+      "description": "Workflows and high-level use-case orchestration: Self-Healing autonomous remediation agent (healing.*), violation assessor, layer matching orchestrator, agent harness, workspace scaffolder, and Studio services.",
+      "match_patterns": ["*healing*", "*assessor_agent*", "*studio*", "*layer_matching*", "*agent_harness*", "*scaffolder*"]
     },
     {
       "name": "Domain",

@@ -168,6 +168,8 @@ export function ArcGenStudio({ apiBase, onOpenInIDE, initialView, syncUrl = fals
 
   // Generated Architecture Graph
   const [generatedArch, setGeneratedArch] = useSessionState<ArchitectureGraphData | null>('arcgen:arch', null);
+  const [scaffoldStack, setScaffoldStack] = useState<'python' | 'ts' | 'fullstack'>('python');
+  const [bootstrappingIde, setBootstrappingIde] = useState(false);
 
   // Bias jury: on by default, so every architecture is judged unless deliberately skipped
   const [juryEnabled, setJuryEnabled] = useSessionState<boolean>('arcgen:juryOn', true);
@@ -588,6 +590,32 @@ export function ArcGenStudio({ apiBase, onOpenInIDE, initialView, syncUrl = fals
     } catch (err) {
       console.error(err);
       setStatusMsg(`Save error: ${errorMessage(err)}`);
+    }
+  };
+
+  const handleBootstrapWorkspace = async () => {
+    if (!generatedArch) return;
+    setBootstrappingIde(true);
+    try {
+      await handleSaveToWorkspace();
+      const res = await fetch(`${apiBase}/api/platform/init`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          project_name: generatedArch.project_name,
+          arcgen_graph: generatedArch,
+          stack: scaffoldStack,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      const firstFile = data.created_files?.[0] || '.archon/ruleset.json';
+      if (onOpenInIDE) {
+        onOpenInIDE(firstFile);
+      }
+    } catch (err) {
+      setStatusMsg(`Bootstrap error: ${errorMessage(err)}`);
+    } finally {
+      setBootstrappingIde(false);
     }
   };
 
@@ -1225,6 +1253,16 @@ export function ArcGenStudio({ apiBase, onOpenInIDE, initialView, syncUrl = fals
                   </div>
 
                   <div className="flex items-center gap-2">
+                    <select
+                      aria-label="Scaffold Stack"
+                      value={scaffoldStack}
+                      onChange={(e) => setScaffoldStack(e.target.value as 'python' | 'ts' | 'fullstack')}
+                      className="px-2 py-1.5 rounded-control bg-canvas text-xs font-mono text-fg border border-line-strong focus:outline-none"
+                    >
+                      <option value="python">Python</option>
+                      <option value="ts">TypeScript</option>
+                      <option value="fullstack">Fullstack</option>
+                    </select>
                     <button
                       onClick={handleSaveToWorkspace}
                       className="px-3 py-1.5 rounded-control bg-selected hover:bg-overlay text-xs font-mono text-fg-soft border border-line-strong transition-all cursor-pointer flex items-center gap-1.5"
@@ -1233,10 +1271,11 @@ export function ArcGenStudio({ apiBase, onOpenInIDE, initialView, syncUrl = fals
                     </button>
                     {onOpenInIDE && (
                       <button
-                        onClick={() => onOpenInIDE()}
-                        className="px-3 py-1.5 rounded-control bg-gradient-to-r from-info-strong to-accent-strong text-white text-xs font-mono font-semibold transition-all cursor-pointer flex items-center gap-1.5"
+                        onClick={handleBootstrapWorkspace}
+                        disabled={bootstrappingIde}
+                        className="px-3 py-1.5 rounded-control bg-gradient-to-r from-info-strong to-accent-strong disabled:opacity-60 text-white text-xs font-mono font-semibold transition-all cursor-pointer flex items-center gap-1.5"
                       >
-                        <span>Open in IDE</span>
+                        <span>{bootstrappingIde ? 'Bootstrapping...' : 'Bootstrap Workspace & Open IDE'}</span>
                       </button>
                     )}
                   </div>

@@ -46,6 +46,7 @@ LOCAL_SERVICES: List[Tuple[str, str, int]] = [
 
 SLASH_COMMANDS: Dict[str, str] = {
     "/menu": "Open interactive arrow-key action menu",
+    "/init": "Initialize .archon/ruleset.json & scaffold Clean/Layered/MVC app",
     "/audit": "Run architecture conformance audit on active target",
     "/heal": "Run sandbox self-healing & review diff to accept/reject",
     "/diff": "Show unified diff from the latest self-heal run",
@@ -808,6 +809,7 @@ def _open_action_menu(session: ArchonTuiSession, console: Console) -> str:
         "Archon Interactive Controls",
         [
             SelectItem("chat", "💬 Chat / Slash Prompt", f"Talk to Archon ({session.model}) or type /commands"),
+            SelectItem("init", "✨ Initialize / Scaffold Workspace", "Create .archon/ruleset.json + starter layers"),
             SelectItem("audit", "🔍 Run Conformance Audit", "Choose project & run architecture check"),
             SelectItem("heal", "🩺 Self-Heal Violations", "Sandbox repair + interactive diff approval"),
             SelectItem("target", "📁 Switch Target Codebase", _display_target(session.target_path)),
@@ -824,6 +826,8 @@ def _open_action_menu(session: ArchonTuiSession, console: Console) -> str:
         return "continue"
     if choice == "exit":
         return "exit"
+    if choice == "init":
+        return _handle_slash_command("/init", session, console)
     if choice == "audit":
         _audit_with_project_picker(session, console)
     elif choice == "heal":
@@ -850,6 +854,56 @@ def _handle_slash_command(cmd: str, session: ArchonTuiSession, console: Console)
         return "exit"
     if verb == "/menu":
         return _open_action_menu(session, console)
+    if verb == "/init":
+        from conformance.scaffolder import infer_stack_from_prompt, init_workspace
+
+        if arg:
+            chosen_stack = infer_stack_from_prompt(arg, default="python")
+            chosen_bp = session.blueprint if session.blueprint in ("clean", "layered", "mvc") else "clean"
+            prompt_arg = arg
+        else:
+            picked_bp = interactive_select(
+                "Select Architecture Blueprint",
+                [
+                    SelectItem("clean", "Clean Architecture", "Domain / Application / Infrastructure / Presentation"),
+                    SelectItem("layered", "Layered (3-Tier)", "Presentation / Business / DataAccess"),
+                    SelectItem("mvc", "MVC", "Model / View / Controller"),
+                ],
+                console=console,
+            )
+            if not picked_bp:
+                return "continue"
+            picked_stack = interactive_select(
+                "Select Target Stack",
+                [
+                    SelectItem("python", "Python", "Clean Python packages with AST conformance contract"),
+                    SelectItem("ts", "TypeScript / React", "TypeScript tsconfig @/* aliases + TSX view"),
+                    SelectItem("fullstack", "Fullstack (Python + TypeScript)", "backend/ Python + frontend/ TypeScript"),
+                    SelectItem("none", "Contract Only (.archon/ruleset.json)", "Write .archon/ruleset.json without starter files"),
+                ],
+                console=console,
+            )
+            if not picked_stack:
+                return "continue"
+            chosen_bp = picked_bp
+            chosen_stack = picked_stack
+            prompt_arg = None
+
+        res = init_workspace(
+            target_dir=session.target_path,
+            blueprint=chosen_bp,
+            stack=chosen_stack,
+            prompt=prompt_arg,
+            model_spec=session.model,
+        )
+        session.blueprint = "workspace"
+        _persist_session(session)
+        console.print(
+            f"[green]✨ Initialized {res.project_name}[/green] "
+            f"(stack={res.stack}, created={len(res.created_files)} file(s), "
+            f"guard={res.conformance.get('score', 100.0):.1f}%)"
+        )
+        return "continue"
     if verb == "/audit":
         _audit_with_project_picker(session, console, arg=arg)
     elif verb == "/heal":

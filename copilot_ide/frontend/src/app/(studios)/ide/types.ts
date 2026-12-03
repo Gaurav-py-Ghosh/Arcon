@@ -103,3 +103,10 @@ export interface HealReviewActions {
   rejectFile: (path: string) => Promise<void>;
   acceptAll: () => Promise<void>;
 }
+
+export interface LiveConformanceSummary {
+  score: number;
+  violations: number;
+  cycles: number;
+  blueprint: string;
+}

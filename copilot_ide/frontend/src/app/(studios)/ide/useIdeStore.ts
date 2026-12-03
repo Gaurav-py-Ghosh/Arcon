@@ -5,7 +5,7 @@ import type { GitHubRepoInfo } from '../../components/workspace/GitHubOpenModal'
 import type { ContextFileItem, SuggestedFileItem } from '../../components/workspace/ContextFileChips';
 import type { TreeNode } from './FileTree';
 import type { EditorState } from '@codemirror/state';
-import type { TerminalTab, AgentMessage, PendingEdit, AgentEdit, PendingHealPatch, HealReviewActions, PermissionMode } from './types';
+import type { TerminalTab, AgentMessage, PendingEdit, AgentEdit, PendingHealPatch, HealReviewActions, PermissionMode, LiveConformanceSummary } from './types';
 import { WELCOME_MESSAGE } from './chatHistory';
 import { useGitHubAuth } from '../../components/workspace/useRunner';
 
@@ -126,6 +126,7 @@ export function useIdeStore() {
   const [activeActivity, setActiveActivity] = useState<'explorer' | 'search' | 'copilot' | 'diagnostics'>('explorer');
   const [rightPanelTab, setRightPanelTab] = useState<'agent' | 'conformance'>('agent');
   const [violationMarkers, setViolationMarkers] = useState<ViolationMarker[]>([]);
+  const [liveConformance, setLiveConformance] = useState<LiveConformanceSummary | null>(null);
   const [showBottomPanel, setShowBottomPanel] = useState<boolean>(true);
   const [bottomTab, setBottomTab] = useState<'terminal' | 'output' | 'diagnostics'>('terminal');
 
@@ -288,6 +289,8 @@ export function useIdeStore() {
     setRightPanelTab,
     violationMarkers,
     setViolationMarkers,
+    liveConformance,
+    setLiveConformance,
     showBottomPanel,
     setShowBottomPanel,
     bottomTab,

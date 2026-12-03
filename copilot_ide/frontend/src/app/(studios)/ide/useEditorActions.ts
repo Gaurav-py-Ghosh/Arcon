@@ -138,6 +138,7 @@ export function useEditorActions(ide: IdeProps & IdeStore) {
           const treeData = await treeRes.json();
           setWorkspaceTree(treeData.tree || []);
         }
+        window.dispatchEvent(new CustomEvent('archon:workspace-mutated'));
       }
     } catch (e) {
       console.error("Failed to create file", e);
@@ -249,6 +250,7 @@ export function useEditorActions(ide: IdeProps & IdeStore) {
         setIsDirty(false);
         setSaveStatus('');
         setLastAppliedNotice(null);
+        window.dispatchEvent(new CustomEvent('archon:workspace-mutated'));
       } else {
         setSaveStatus('');
         toast({
@@ -358,6 +360,7 @@ export function useEditorActions(ide: IdeProps & IdeStore) {
       setEditorContent(keptText);
       setIsDirty(false);
       setAgentEdits(prev => [...prev, { id: `heal-${Date.now()}`, path: resolvedPath, name, before, after: keptText, summary }]);
+      window.dispatchEvent(new CustomEvent('archon:workspace-mutated'));
       setLastAppliedNotice(null);
       toast({ tone: 'success', title: `Healed & saved ${name}` });
       return true;

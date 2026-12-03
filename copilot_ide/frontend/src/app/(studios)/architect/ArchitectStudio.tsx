@@ -14,5 +14,12 @@ export function ArchitectStudio() {
   const searchParams = useSearchParams();
   // /architect?view=diagram|components|couplings|atam|validation (read once)
   const [link] = useState(() => parseArchitectLink(searchParams));
-  return <ArcGenStudio apiBase={ARCGEN_API_BASE} onOpenInIDE={() => router.push('/ide')} initialView={link.view} syncUrl />;
+  return (
+    <ArcGenStudio
+      apiBase={ARCGEN_API_BASE}
+      onOpenInIDE={(filePath) => router.push(filePath ? `/ide?file=${encodeURIComponent(filePath)}` : '/ide')}
+      initialView={link.view}
+      syncUrl
+    />
+  );
 }

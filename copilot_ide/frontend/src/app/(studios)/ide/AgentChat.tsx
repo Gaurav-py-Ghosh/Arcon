@@ -58,6 +58,7 @@ export function AgentChat() {
     setShowKnowledgeGraph,
     setSuggestedFiles,
     suggestedFiles,
+    violationMarkers,
   } = useIde();
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const lastReplyId = [...agentMessages].reverse().find(m => m.role === 'assistant')?.id;
@@ -109,6 +110,11 @@ export function AgentChat() {
           >
             <Icons.Conformance />
             <span>Conformance</span>
+            {violationMarkers.length > 0 && (
+              <span className="px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-[#e8ff00]/20 text-[#e8ff00] border border-[#e8ff00]/40">
+                {violationMarkers.length}
+              </span>
+            )}
           </button>
         </div>
 

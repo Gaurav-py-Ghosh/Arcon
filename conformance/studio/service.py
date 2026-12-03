@@ -4,6 +4,7 @@ Produces payload for the 60 FPS HTML5 Canvas engine and Next.js HUD.
 """
 
 import ast
+import json
 import os
 import re
 import sys
@@ -147,12 +148,42 @@ def normalize_target_path(p_str: Optional[str], default_root: Path) -> Path:
     return direct.resolve()
 
 
-def resolve_blueprint(blueprint_id: Optional[str], custom_ruleset: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    """Custom ruleset if given, else the named blueprint, else the first available one."""
+def _load_workspace_ruleset(scan_dir: Optional[Path]) -> Optional[Dict[str, Any]]:
+    if scan_dir is None:
+        return None
+    ws_rule = Path(scan_dir).resolve() / ".archon" / "ruleset.json"
+    if not ws_rule.is_file():
+        return None
+    try:
+        raw = json.loads(ws_rule.read_text(encoding="utf-8"))
+        return normalize_ruleset(raw)
+    except Exception:
+        return None
+
+
+def resolve_blueprint(
+    blueprint_id: Optional[str],
+    custom_ruleset: Optional[Dict[str, Any]] = None,
+    scan_dir: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Custom ruleset if given, else `<workspace>/.archon/ruleset.json` when applicable, else named blueprint."""
     if custom_ruleset:
         # Raises RulesetError (a ValueError) listing every problem; an ArcGen graph is compiled first.
         ruleset = normalize_ruleset(custom_ruleset)
         return {"id": "custom", "name": ruleset.get("project_name") or "Custom Architecture", "ruleset": ruleset}
+
+    ws_ruleset = _load_workspace_ruleset(scan_dir)
+    want_ws = blueprint_id in (None, "", "auto", "workspace") or (
+        blueprint_id == "archon_architecture" and scan_dir is not None and Path(scan_dir).resolve() != _pkg_root.resolve()
+    )
+    if ws_ruleset is not None and want_ws:
+        return {
+            "id": "workspace",
+            "name": ws_ruleset.get("project_name") or Path(scan_dir).name,  # type: ignore[arg-type]
+            "description": "Project .archon/ruleset.json contract",
+            "ruleset": ws_ruleset,
+        }
+
     blueprint = get_blueprint_by_id(blueprint_id or "archon_architecture")
     if not blueprint:
         blueprints = load_available_blueprints()
@@ -289,7 +320,7 @@ class ConformanceService:
             }
 
         # 1. Load Blueprint
-        blueprint = resolve_blueprint(blueprint_id, custom_ruleset)
+        blueprint = resolve_blueprint(blueprint_id, custom_ruleset, scan_dir=scan_dir)
         ruleset = blueprint.get("ruleset", {})
         layers_def = ruleset.get("layers", [])
 
@@ -462,6 +493,19 @@ class ConformanceService:
             for l_name, count in sorted(layer_dist.items(), key=lambda x: -x[1])
         ]
 
+        available_bps = [
+            {"id": b["id"], "name": b["name"], "description": b["description"], "source": b["source"]}
+            for b in load_available_blueprints()
+        ]
+        ws_contract = _load_workspace_ruleset(scan_dir)
+        if ws_contract is not None:
+            available_bps.insert(0, {
+                "id": "workspace",
+                "name": f"Workspace: {ws_contract.get('project_name') or scan_dir.name}",
+                "description": "Project .archon/ruleset.json contract",
+                "source": "workspace_contract",
+            })
+
         # 9. Format response
         result = {
             "status": "success",
@@ -496,10 +540,7 @@ class ConformanceService:
             "violations": [v.model_dump() for v in report.violations],
             "cycles": cycles,
             "layers": active_layers,
-            "availableBlueprints": [
-                {"id": b["id"], "name": b["name"], "description": b["description"], "source": b["source"]}
-                for b in load_available_blueprints()
-            ]
+            "availableBlueprints": available_bps
         }
         # Persist session to disk so service restarts or IDE/conformance tab navigation share the state
         if persist_session:

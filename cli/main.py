@@ -242,8 +242,13 @@ PRESET_BLUEPRINTS = {
 }
 
 
-def resolve_ruleset_path(rules_arg: Optional[str]) -> str:
-    """Resolves blueprint argument: supports short names ('clean', 'archon', 'mvc') or custom file paths."""
+def resolve_ruleset_path(rules_arg: Optional[str], codebase_path: Optional[str] = None) -> str:
+    """Resolves blueprint argument: prefers `<codebase>/.archon/ruleset.json` for workspace/auto/clean, else presets or path."""
+    if codebase_path:
+        ws_rule = os.path.join(os.path.abspath(codebase_path), ".archon", "ruleset.json")
+        if os.path.isfile(ws_rule) and (not rules_arg or rules_arg.strip().lower() in ("workspace", "auto", "clean", "clean_architecture")):
+            return ws_rule
+
     if not rules_arg:
         return PRESET_BLUEPRINTS["clean"]
 
@@ -335,7 +340,7 @@ def check_command(target: Optional[str], repo: Optional[str], rules: str, provid
         click.secho(f"❌ Error: Target codebase directory does not exist: '{codebase_path}'", fg="red", err=True)
         sys.exit(2)
 
-    rules_path = resolve_ruleset_path(rules)
+    rules_path = resolve_ruleset_path(rules, codebase_path=codebase_path)
     if not os.path.exists(rules_path):
         click.secho(f"❌ Error: Architecture ruleset file does not exist: '{rules_path}'", fg="red", err=True)
         sys.exit(2)
@@ -736,6 +741,59 @@ def ci_gate_command(
         click.secho("⏰ Approval gate timed out.", fg="red", err=True)
         sys.exit(1)
     sys.exit(0)
+
+
+@cli.command("init")
+@click.argument("target", required=False, default=".")
+@click.option(
+    "--blueprint", "-b",
+    type=click.Choice(["clean", "layered", "mvc"], case_sensitive=False),
+    default="clean",
+    help="Architecture style blueprint ('clean', 'layered', 'mvc'). Default: 'clean'.",
+)
+@click.option(
+    "--stack", "-s",
+    type=click.Choice(["python", "ts", "fullstack", "none"], case_sensitive=False),
+    default="python",
+    help="Target starter stack ('python', 'ts', 'fullstack', 'none'). Default: 'python'.",
+)
+@click.option("--name", "-n", default=None, help="Project name override.")
+@click.option("--prompt", "-p", default=None, help="Optional app description for prompt-driven starter generation.")
+@click.option("--model", "-m", default=None, help="Optional model spec override when using --prompt.")
+@click.option("--overwrite", is_flag=True, default=False, help="Overwrite existing starter files.")
+def init_command(
+    target: str,
+    blueprint: str,
+    stack: str,
+    name: Optional[str],
+    prompt: Optional[str],
+    model: Optional[str],
+    overwrite: bool,
+):
+    """Initialize `.archon/ruleset.json` and scaffold an architecture-compliant project."""
+    from conformance.scaffolder import init_workspace
+
+    res = init_workspace(
+        target_dir=target,
+        project_name=name,
+        blueprint=blueprint.lower(),
+        stack=stack.lower(),
+        prompt=prompt,
+        model_spec=model,
+        overwrite=overwrite,
+    )
+    click.secho(f"Initialized Archon workspace: {res.workspace_path}", fg="cyan", bold=True)
+    click.echo(f"  Project   : {res.project_name} (blueprint={blueprint.lower()}, stack={res.stack})")
+    click.echo(f"  Contract  : {res.ruleset_path}")
+    click.echo(f"  Created   : {len(res.created_files)} file(s)" + (f" ({', '.join(res.created_files[:6])})" if res.created_files else ""))
+    if res.skipped_files:
+        click.echo(f"  Skipped   : {len(res.skipped_files)} existing file(s)")
+    if res.undo_id:
+        click.echo(f"  Undo ID   : {res.undo_id} (use /undo or archon check)")
+    score = res.conformance.get("score", 100.0)
+    viols = len(res.conformance.get("violations") or [])
+    edges = res.conformance.get("checked_edges", 0)
+    click.secho(f"  Guard     : {score:.1f}% ({edges} edge(s) checked, {viols} violation(s))", fg="green" if viols == 0 else "yellow")
 
 
 if __name__ == "__main__":

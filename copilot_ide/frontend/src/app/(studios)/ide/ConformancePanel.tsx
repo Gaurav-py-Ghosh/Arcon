@@ -190,10 +190,18 @@ export function ConformancePanel() {
 
   useEffect(() => {
     fetchSession();
+    const onAuditDone = (ev: Event) => {
+      const detail = (ev as CustomEvent<AuditSessionData>).detail;
+      if (detail && sessionMatchesProject(detail.targetPath, currentProjectPath)) {
+        applySession(detail);
+      }
+    };
+    window.addEventListener('archon:audit-completed', onAuditDone);
     return () => {
       streamAbortRef.current?.abort();
+      window.removeEventListener('archon:audit-completed', onAuditDone);
     };
-  }, [fetchSession]);
+  }, [applySession, currentProjectPath, fetchSession]);
 
   const finalizeDecision = useCallback(
     async (statusesMap: Record<string, PreviewStatus>) => {

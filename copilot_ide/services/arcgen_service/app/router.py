@@ -597,13 +597,28 @@ async def save_to_workspace(req: SaveToWorkspaceRequest):
             with open(mmd_file, "w", encoding="utf-8") as f:
                 f.write(mmd_content)
 
+        # Also synchronize `.archon/ruleset.json` inside WORKSPACE_ROOT so CLI & IDE guard stay aligned
+        ruleset_file = WORKSPACE_ROOT / ".archon" / "ruleset.json"
+        synced_ruleset: Optional[str] = None
+        try:
+            from conformance.scaffolder import build_project_ruleset
+
+            ws_ruleset = build_project_ruleset(req.project_name, arcgen_graph=req.architecture)
+            ruleset_file.parent.mkdir(parents=True, exist_ok=True)
+            ruleset_file.write_text(json.dumps(ws_ruleset, indent=2) + "\n", encoding="utf-8")
+            synced_ruleset = str(ruleset_file)
+        except Exception:
+            synced_ruleset = None
+
         return {
             "success": True,
             "saved_files": [
                 str(json_file),
                 str(puml_file) if puml_content else None,
                 str(mmd_file) if mmd_content else None,
+                synced_ruleset,
             ],
+            "ruleset_path": synced_ruleset,
             "message": f"Saved {req.project_name} architecture to {target_dir}",
         }
     except Exception as e:

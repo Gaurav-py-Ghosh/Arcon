@@ -280,6 +280,7 @@ export function useAgentChat(ide: IdeProps & IdeStore & EditorApi & ProjectApi &
           if (activeTabPath === p.path) setEditorContent(p.after);
         }
         await fetchProjectsAndTree();
+        window.dispatchEvent(new CustomEvent('archon:workspace-mutated'));
         if (msgId) {
           setAgentMessages(prev =>
             prev.map(m =>
@@ -331,6 +332,7 @@ export function useAgentChat(ide: IdeProps & IdeStore & EditorApi & ProjectApi &
         }
       }
       await fetchProjectsAndTree();
+      window.dispatchEvent(new CustomEvent('archon:workspace-mutated'));
       setAgentMessages(prev =>
         prev.map(m => (m.id === msgId && m.agentTurn ? { ...m, agentTurn: { ...m.agentTurn, undone: true } } : m)),
       );
@@ -438,6 +440,7 @@ export function useAgentChat(ide: IdeProps & IdeStore & EditorApi & ProjectApi &
                       }
                     }
                     void fetchProjectsAndTree();
+                    window.dispatchEvent(new CustomEvent('archon:workspace-mutated'));
                   } else if (patches.length > 0 && !turn.applied) {
                     patches.forEach(p => { openScratchTab(p.path, p.name, p.before); });
                     setDismissedHealPreviewPaths([]);

@@ -277,6 +277,16 @@ export function Sidebar() {
               <Icons.FolderClosed />
             </button>
             <button
+              onClick={() => {
+                setProjectPathInput(currentProjectPath);
+                setShowOpenProjectModal(true);
+              }}
+              title="Initialize / Scaffold App (archon init)" aria-label="Initialize / Scaffold App (archon init)"
+              className="text-emerald-400 hover:text-emerald-300 p-1 rounded-control hover:bg-overlay cursor-pointer"
+            >
+              <Icons.Sparkles />
+            </button>
+            <button
               onClick={() => setShowGitHubModal(true)}
               title="Open Remote GitHub Repository (Clone-Free)" aria-label="Open Remote GitHub Repository (Clone-Free)"
               className="text-fg-subtle hover:text-white p-1 rounded-control hover:bg-overlay cursor-pointer"

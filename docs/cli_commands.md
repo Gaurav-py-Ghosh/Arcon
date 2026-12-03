@@ -18,9 +18,17 @@ archon check
 archon check "C:\path\to\YourProject" -b mvc
 
 
-# Open the interactive Claude Code-style CLI (arrow-key menus, /audit, /heal, chat):
+# Open the interactive Claude Code-style CLI (arrow-key menus, /init, /audit, /heal, /models, /ui, chat):
 archon
 archon tui
+
+# Initialize `.archon/ruleset.json` and scaffold a new project (python, ts, fullstack, none):
+archon init my-app -b clean -s python
+archon init my-web-app -b clean -s ts
+archon init my-fullstack-app -b clean -s fullstack
+
+# Start unified single-port native Web UI + IDE + Conformance + ArcGen (:8420):
+archon ui
 
 # Start only the local runner for the IDE (real terminal in this folder + GitHub token):
 archon runner
