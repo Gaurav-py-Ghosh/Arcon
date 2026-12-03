@@ -6,10 +6,10 @@ import logging
 import os
 import time
 from pathlib import Path
-from typing import Optional
+from typing import Any, Dict, Optional
 
 import httpx
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from ..config import get_ollama_url
@@ -679,3 +679,271 @@ async def platform_init_route(req: PlatformInitRequest):
     except Exception:
         pass
     return res.model_dump(mode="json")
+
+
+# ── Self-Serve Discord Bot Setup, Invite & Gateway Bridge ─────────────────────
+
+class DiscordConfigUpdateRequest(BaseModel):
+    application_id: Optional[str] = None
+    public_key: Optional[str] = None
+    guild_id: Optional[str] = None
+    channel_id: Optional[str] = None
+    approver_ids: Optional[str] = None
+    interactions_base_url: Optional[str] = None
+    gateway_bridge_enabled: Optional[bool] = None
+    bot_token: Optional[str] = None
+    webhook_url: Optional[str] = None
+
+
+class DiscordClearRequest(BaseModel):
+    kind: str = "all"  # "bot" | "webhook" | "all"
+
+
+class DiscordSyncRequest(BaseModel):
+    guild_id: Optional[str] = None
+    global_scope: bool = False
+
+
+class DiscordBridgeToggleRequest(BaseModel):
+    enabled: bool = True
+
+
+def make_discord_interaction_handler():
+    """Build an interaction callback for `DiscordGatewayBridge` bound to the current workspace."""
+    from conformance.discord_bridge import resolve_discord_settings
+    from ..ci_approvals.discord_bot import process_discord_interaction
+
+    def _handler(payload: Dict[str, Any], background_runner=None) -> Dict[str, Any]:
+        ds = resolve_discord_settings()
+        raw_ids = str(ds.get("approver_ids") or "").strip()
+        allowed = {x.strip() for x in raw_ids.split(",") if x.strip()} if raw_ids else None
+        base_url = str(ds.get("interactions_base_url") or "").strip() or None
+        return process_discord_interaction(
+            payload,
+            allowed_user_ids=allowed,
+            background_runner=background_runner,
+            base_url=base_url,
+        )
+
+    return _handler
+
+
+def _build_discord_status_payload(request: Optional[Request] = None) -> Dict[str, Any]:
+    from conformance.discord_bridge import get_gateway_bridge_status, resolve_discord_settings
+    from ..services.workspace_paths import get_active_workspace_root
+
+    ws = get_active_workspace_root()
+    ds = resolve_discord_settings(workspace=ws)
+    base = ds["interactions_base_url"] or (str(request.base_url).rstrip("/") if request else "http://127.0.0.1:8420")
+    return {
+        "application_id": ds["application_id"],
+        "public_key": ds["public_key"],
+        "guild_id": ds["guild_id"],
+        "channel_id": ds["channel_id"],
+        "approver_ids": ds["approver_ids"],
+        "interactions_base_url": ds["interactions_base_url"],
+        "interactions_endpoint_url": f"{base}/api/ci/approvals/discord/interactions",
+        "gateway_bridge_enabled": ds["gateway_bridge_enabled"],
+        "bot_configured": ds["bot_configured"],
+        "webhook_configured": ds["webhook_configured"],
+        "bot_token_masked": ds["bot_token_masked"],
+        "webhook_url_masked": ds["webhook_url_masked"],
+        "bot_source": ds["bot_source"],
+        "webhook_source": ds["webhook_source"],
+        "invite_url": ds["invite_url"],
+        "bridge": get_gateway_bridge_status(),
+        "workspace_name": ws.name,
+    }
+
+
+@router.get("/api/platform/discord/status")
+def discord_status_route(request: Request):
+    return _build_discord_status_payload(request)
+
+
+@router.put("/api/platform/discord/config")
+def update_discord_config_route(req: DiscordConfigUpdateRequest, request: Request):
+    from conformance.discord_bridge import (
+        extract_app_id_from_bot_token,
+        fetch_bot_identity,
+        resolve_discord_settings,
+        start_gateway_bridge,
+        stop_gateway_bridge,
+    )
+    from conformance.platform_config import (
+        SecretStore,
+        load_platform_config,
+        save_platform_config,
+    )
+    from ..services.workspace_paths import get_active_workspace_root
+
+    ws = get_active_workspace_root()
+    cfg = load_platform_config()
+    sec = SecretStore()
+
+    if req.bot_token is not None and req.bot_token.strip():
+        sec.set_key("discord_bot_token", req.bot_token.strip())
+    if req.webhook_url is not None and req.webhook_url.strip():
+        sec.set_key("discord_webhook_url", req.webhook_url.strip())
+
+    d = cfg.discord
+    if req.application_id is not None:
+        d.application_id = req.application_id.strip()
+    if req.public_key is not None:
+        d.public_key = req.public_key.strip()
+    if req.guild_id is not None:
+        d.guild_id = req.guild_id.strip()
+    if req.channel_id is not None:
+        d.channel_id = req.channel_id.strip()
+    if req.approver_ids is not None:
+        d.approver_ids = req.approver_ids.strip()
+    if req.interactions_base_url is not None:
+        d.interactions_base_url = req.interactions_base_url.strip().rstrip("/")
+    if req.gateway_bridge_enabled is not None:
+        d.gateway_bridge_enabled = bool(req.gateway_bridge_enabled)
+
+    # Auto-resolve application_id from bot token or Discord /users/@me if missing
+    current_tok, _ = sec.get_key("discord_bot_token")
+    if not d.application_id and current_tok.strip():
+        inferred = extract_app_id_from_bot_token(current_tok)
+        if inferred:
+            d.application_id = inferred
+        else:
+            ident = fetch_bot_identity(current_tok)
+            if ident.get("ok") and ident.get("id"):
+                d.application_id = str(ident["id"])
+
+    save_platform_config(cfg)
+    ds = resolve_discord_settings(workspace=ws)
+
+    if req.gateway_bridge_enabled is True or (d.gateway_bridge_enabled and req.bot_token):
+        if ds["bot_token"]:
+            start_gateway_bridge(ds["bot_token"], make_discord_interaction_handler())
+    elif req.gateway_bridge_enabled is False:
+        stop_gateway_bridge()
+
+    return {"status": "saved", **_build_discord_status_payload(request)}
+
+
+@router.delete("/api/platform/discord/credentials")
+def clear_discord_credentials_route(kind: str = "all", request: Request = None):  # type: ignore[assignment]
+    from conformance.discord_bridge import stop_gateway_bridge
+    from conformance.platform_config import SecretStore, load_platform_config, save_platform_config
+
+    sec = SecretStore()
+    cfg = load_platform_config()
+    norm = (kind or "all").strip().lower()
+    if norm in ("bot", "all"):
+        sec.clear_key("discord_bot_token")
+        cfg.discord.gateway_bridge_enabled = False
+        stop_gateway_bridge()
+    if norm in ("webhook", "all"):
+        sec.clear_key("discord_webhook_url")
+    save_platform_config(cfg)
+    return {"status": "cleared", "kind": norm, **_build_discord_status_payload(request)}
+
+
+@router.get("/api/platform/discord/guilds")
+def list_discord_guilds_route():
+    from conformance.discord_bridge import (
+        build_discord_invite_url,
+        fetch_bot_guilds,
+        fetch_bot_identity,
+        resolve_discord_settings,
+    )
+    from conformance.platform_config import load_platform_config, save_platform_config
+
+    ds = resolve_discord_settings()
+    tok = ds["bot_token"]
+    if not tok:
+        raise HTTPException(status_code=400, detail="Save a Discord Bot Token first.")
+
+    ident = fetch_bot_identity(tok)
+    if ident.get("ok") and ident.get("id") and not ds["application_id"]:
+        cfg = load_platform_config()
+        cfg.discord.application_id = str(ident["id"])
+        save_platform_config(cfg)
+        ds = resolve_discord_settings()
+
+    guilds_res = fetch_bot_guilds(tok)
+    if not guilds_res["ok"]:
+        raise HTTPException(status_code=502, detail=guilds_res.get("error") or "Failed to list Discord servers.")
+    return {
+        "bot": ident,
+        "application_id": ds["application_id"],
+        "invite_url": build_discord_invite_url(ds["application_id"], guild_id=ds["guild_id"]),
+        "guilds": guilds_res["guilds"],
+    }
+
+
+@router.get("/api/platform/discord/guilds/{guild_id}/channels")
+def list_discord_guild_channels_route(guild_id: str):
+    from conformance.discord_bridge import fetch_guild_channels, resolve_discord_settings
+
+    tok = resolve_discord_settings()["bot_token"]
+    if not tok:
+        raise HTTPException(status_code=400, detail="Save a Discord Bot Token first.")
+    res = fetch_guild_channels(tok, guild_id)
+    if not res["ok"]:
+        raise HTTPException(status_code=502, detail=res.get("error") or "Failed to list channels.")
+    return {"guild_id": guild_id, "channels": res["channels"]}
+
+
+@router.post("/api/platform/discord/sync-commands")
+def sync_discord_commands_route(req: DiscordSyncRequest):
+    from conformance.discord_bridge import resolve_discord_settings, sync_discord_slash_commands
+
+    ds = resolve_discord_settings()
+    if not ds["bot_token"]:
+        raise HTTPException(status_code=400, detail="Bot Token is required to register slash commands.")
+    target_guild = "" if req.global_scope else ((req.guild_id or ds["guild_id"] or "").strip())
+    res = sync_discord_slash_commands(
+        application_id=ds["application_id"],
+        bot_token=ds["bot_token"],
+        guild_id=target_guild,
+    )
+    if not res["ok"]:
+        raise HTTPException(status_code=502, detail=res.get("error") or "Slash command registration failed.")
+    return res
+
+
+@router.post("/api/platform/discord/test")
+def test_discord_connection_route():
+    from conformance.discord_bridge import resolve_discord_settings, send_discord_test_message
+    from ..services.workspace_paths import get_active_workspace_root
+
+    ws = get_active_workspace_root()
+    ds = resolve_discord_settings(workspace=ws)
+    res = send_discord_test_message(
+        bot_token=ds["bot_token"],
+        channel_id=ds["channel_id"],
+        webhook_url=ds["webhook_url"],
+        workspace_name=ws.name,
+    )
+    if not res["ok"]:
+        raise HTTPException(status_code=400 if res["mode"] == "none" else 502, detail=res["message"])
+    return res
+
+
+@router.post("/api/platform/discord/bridge")
+def toggle_discord_bridge_route(req: DiscordBridgeToggleRequest, request: Request):
+    from conformance.discord_bridge import (
+        resolve_discord_settings,
+        start_gateway_bridge,
+        stop_gateway_bridge,
+    )
+    from conformance.platform_config import load_platform_config, save_platform_config
+
+    cfg = load_platform_config()
+    ds = resolve_discord_settings()
+    if req.enabled:
+        if not ds["bot_token"]:
+            raise HTTPException(status_code=400, detail="Save a Discord Bot Token before starting the Gateway bridge.")
+        cfg.discord.gateway_bridge_enabled = True
+        save_platform_config(cfg)
+        start_gateway_bridge(ds["bot_token"], make_discord_interaction_handler())
+    else:
+        cfg.discord.gateway_bridge_enabled = False
+        save_platform_config(cfg)
+        stop_gateway_bridge()
+    return _build_discord_status_payload(request)

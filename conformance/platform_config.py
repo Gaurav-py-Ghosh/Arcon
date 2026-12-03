@@ -39,6 +39,9 @@ ENV_KEY_MAP: Dict[str, Tuple[str, ...]] = {
     "openrouter": ("OPENROUTER_API_KEY",),
     "nvidia": ("NVIDIA_API_KEY",),
     "freellmapi": ("FREELLMAPI_API_KEY",),
+    "discord_bot_token": ("DISCORD_BOT_TOKEN",),
+    "discord_webhook_url": ("DISCORD_WEBHOOK_URL",),
+    "ci_secret": ("ARCHON_CI_SECRET",),
 }
 
 
@@ -285,6 +288,18 @@ def _default_provider_urls() -> Dict[str, str]:
     }
 
 
+class DiscordIntegrationConfig(BaseModel):
+    """Non-secret Discord bot, invite, channel, and Gateway bridge settings stored in config.toml."""
+
+    application_id: str = ""
+    public_key: str = ""
+    guild_id: str = ""
+    channel_id: str = ""
+    approver_ids: str = ""
+    interactions_base_url: str = ""
+    gateway_bridge_enabled: bool = False
+
+
 class PlatformConfig(BaseModel):
     """Unified Archon platform settings stored in ~/.archon/config.toml (+ optional workspace override)."""
 
@@ -296,6 +311,7 @@ class PlatformConfig(BaseModel):
     provider_urls: Dict[str, str] = Field(default_factory=_default_provider_urls)
     provider_models: Dict[str, str] = Field(default_factory=dict)
     local_endpoints: Dict[str, LocalEndpointConfig] = Field(default_factory=_default_local_endpoints)
+    discord: DiscordIntegrationConfig = Field(default_factory=DiscordIntegrationConfig)
 
 
 def global_config_path(home: Optional[Path] = None) -> Path:
@@ -388,6 +404,13 @@ def load_platform_config(workspace: Optional[Path] = None, home: Optional[Path] 
             ep_dict.setdefault("name", ep_name)
             endpoints[ep_name] = LocalEndpointConfig(**ep_dict)
     base_data["local_endpoints"] = endpoints
+    raw_discord = base_data.get("discord")
+    if isinstance(raw_discord, DiscordIntegrationConfig):
+        base_data["discord"] = raw_discord
+    elif isinstance(raw_discord, dict):
+        base_data["discord"] = DiscordIntegrationConfig(**raw_discord)
+    else:
+        base_data["discord"] = DiscordIntegrationConfig()
     return PlatformConfig(**base_data)
 
 

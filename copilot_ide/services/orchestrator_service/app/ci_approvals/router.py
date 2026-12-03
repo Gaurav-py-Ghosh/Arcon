@@ -87,6 +87,18 @@ async def discord_interactions(
 ):
     raw_body = await request.body()
     public_key = os.getenv("DISCORD_PUBLIC_KEY", "").strip()
+    raw_ids = os.getenv("DISCORD_APPROVER_IDS", "").strip()
+    if not public_key or not raw_ids:
+        try:
+            from conformance.discord_bridge import resolve_discord_settings
+
+            ds = resolve_discord_settings()
+            if not public_key:
+                public_key = str(ds.get("public_key") or "").strip()
+            if not raw_ids:
+                raw_ids = str(ds.get("approver_ids") or "").strip()
+        except Exception:
+            pass
     if not public_key or not verify_discord_signature(
         raw_body, x_signature_ed25519, x_signature_timestamp, public_key
     ):
@@ -95,7 +107,6 @@ async def discord_interactions(
         payload = json.loads(raw_body.decode("utf-8") or "{}")
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid JSON payload")
-    raw_ids = os.getenv("DISCORD_APPROVER_IDS", "").strip()
     allowed_ids = {x.strip() for x in raw_ids.split(",") if x.strip()} if raw_ids else None
     req_base = str(request.base_url).rstrip("/")
     proto = (request.headers.get("x-forwarded-proto") or "").strip().lower()

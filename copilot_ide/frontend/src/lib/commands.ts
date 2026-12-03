@@ -55,6 +55,7 @@ export const COMMANDS: CommandSpec[] = [
 
   { id: 'model.select', title: 'Select model…', group: 'Settings', keywords: ['llm', 'ollama', 'gpt', 'gemini'], args: [{ name: 'model', kind: 'choice', title: 'Model' }] },
   { id: 'settings.apiKeys', title: 'Configure API keys…', group: 'Settings', route: '/ide', keywords: ['openai', 'anthropic', 'gemini', 'cloud'] },
+  { id: 'settings.discord', title: 'Connect Discord bot & channel…', group: 'Settings', keywords: ['invite', 'webhook', 'slash', 'channel', 'ci'] },
 ];
 
 export const commandById = (id: string) => COMMANDS.find(c => c.id === id);

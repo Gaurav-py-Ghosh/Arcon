@@ -53,6 +53,7 @@ SLASH_COMMANDS: Dict[str, str] = {
     "/target": "Switch target codebase directory",
     "/blueprint": "Switch architecture blueprint (clean, archon, mvc, layered)",
     "/models": "Configure cloud API keys, local endpoints & active model",
+    "/discord": "Set up Discord bot, copy invite link, sync slash commands & test channel",
     "/model": "Switch active LLM model",
     "/mode": "Cycle permission mode (Ask Approval / Auto-Edit / Full Auto)",
     "/undo": "Undo the last agent edit checkpoint on disk",
@@ -814,6 +815,7 @@ def _open_action_menu(session: ArchonTuiSession, console: Console) -> str:
             SelectItem("heal", "🩺 Self-Heal Violations", "Sandbox repair + interactive diff approval"),
             SelectItem("target", "📁 Switch Target Codebase", _display_target(session.target_path)),
             SelectItem("blueprint", "📋 Switch Blueprint", session.blueprint),
+            SelectItem("discord", "🤖 Discord Bot & Channel", "Invite bot, pick channel, sync slash commands"),
             SelectItem("jenkins", "🔧 Trigger Jenkins + Discord CI", session.jenkins_url),
             SelectItem("ide", "🌐 Open Web IDE & Runner", f"{session.ui_url}/ide"),
             SelectItem("status", "📊 Local Docker Status", "Check containers on :3000, :8000-:8004, :8088"),
@@ -836,6 +838,8 @@ def _open_action_menu(session: ArchonTuiSession, console: Console) -> str:
         _select_target(session, console)
     elif choice == "blueprint":
         _select_blueprint(session, console)
+    elif choice == "discord":
+        return _handle_slash_command("/discord", session, console)
     elif choice == "jenkins":
         ok, msg = trigger_jenkins_build(session.jenkins_url, session.target_path, session.blueprint)
         console.print(f"[{'green' if ok else 'red'}]{msg}[/{'green' if ok else 'red'}]")
@@ -922,6 +926,10 @@ def _handle_slash_command(cmd: str, session: ArchonTuiSession, console: Console)
         from cli.models_cmd import interactive_models_menu
 
         interactive_models_menu(session, console, interactive_select, SelectItem)
+    elif verb == "/discord":
+        from cli.discord_cmd import interactive_discord_menu
+
+        interactive_discord_menu(session, console, interactive_select, SelectItem)
     elif verb == "/model":
         _select_model(session, console)
     elif verb == "/mode":

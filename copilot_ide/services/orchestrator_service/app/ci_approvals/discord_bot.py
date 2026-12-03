@@ -23,6 +23,7 @@ _STOPWORDS = {
 }
 
 _BLUEPRINT_SHORTCUTS = {
+    "workspace": "workspace",
     "clean": "clean_architecture",
     "archon": "archon_architecture",
     "mvc": "mvc_architecture",
@@ -325,6 +326,13 @@ def run_discord_audit_summary(
             target_dir = base / "test_codebases" / "ecommerce_platform"
             target_key = "ecommerce_platform"
             default_bp = "clean_architecture"
+        elif proj_key == "workspace":
+            ws_env = (os.getenv("WORKSPACE_ROOT") or "").strip()
+            target_dir = Path(ws_env).resolve() if ws_env and Path(ws_env).is_dir() else base
+            target_key = "workspace" if target_dir != base else "archon"
+            default_bp = "workspace" if (target_dir / ".archon" / "ruleset.json").is_file() else (
+                "archon_architecture" if target_dir == base else "clean_architecture"
+            )
         else:
             target_dir = base
             target_key = "archon"
@@ -387,6 +395,9 @@ def run_discord_sandbox_heal(target_key: str, blueprint_id: str, root: Optional[
     base = _resolve_codebase_root(root)
     if target_key == "ecommerce_platform":
         target_dir = base / "test_codebases" / "ecommerce_platform"
+    elif target_key == "workspace":
+        ws_env = (os.getenv("WORKSPACE_ROOT") or "").strip()
+        target_dir = Path(ws_env).resolve() if ws_env and Path(ws_env).is_dir() else base
     elif target_key == "archon":
         target_dir = base
     else:
@@ -469,6 +480,14 @@ def _post_discord_followup(
         pass
 
 
+def _default_interaction_project() -> str:
+    ws_env = (os.getenv("WORKSPACE_ROOT") or "").strip()
+    if ws_env and Path(ws_env).is_dir():
+        if Path(ws_env).resolve() != _resolve_codebase_root(None).resolve():
+            return "workspace"
+    return "archon"
+
+
 def process_discord_interaction(
     payload: Dict[str, Any],
     allowed_user_ids: Optional[set[str]] = None,
@@ -523,7 +542,7 @@ def process_discord_interaction(
             return {"type": 5}
 
         if cmd_name == "audit":
-            project = str(opts.get("project") or "archon")
+            project = str(opts.get("project") or _default_interaction_project())
             blueprint = str(opts.get("blueprint") or "auto")
             github_repo = str(opts.get("github_repo") or "").strip() or None
 
@@ -547,7 +566,7 @@ def process_discord_interaction(
 
         if cmd_name == "change":
             change_prompt = str(opts.get("prompt") or "").strip()
-            project = str(opts.get("project") or "archon").strip() or "archon"
+            project = str(opts.get("project") or _default_interaction_project()).strip() or "archon"
             file_path = str(opts.get("file_path") or "").strip() or None
             if not change_prompt:
                 return {"type": 4, "data": {"content": "Please provide a `prompt` describing the change.", "flags": 64}}

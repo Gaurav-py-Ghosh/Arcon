@@ -7,8 +7,10 @@ import { RouteDial } from '../components/ui/RouteDial';
 import { Icons } from '../components/ui/Icons';
 import { ServiceStatus } from './ServiceStatus';
 import { usePaletteShortcut } from './CommandPalette';
-import { useOpenCommandPalette } from '../components/workspace/commandsContext';
+import { useCommand, useOpenCommandPalette } from '../components/workspace/commandsContext';
 import { useRunner } from '../components/workspace/useRunner';
+import { DiscordSetupModal } from '../components/workspace/DiscordSetupModal';
+import { API_BASE } from '@/lib/api';
 
 const APP_VERSION = 'v1.0';
 
@@ -41,12 +43,25 @@ export function StudioHeader() {
   const shortcut = usePaletteShortcut();
   const runner = useRunner();
   const [evalParam, setEvalParam] = useState(false);
+  const [discordOpen, setDiscordOpen] = useState(false);
+  const [discordConnected, setDiscordConnected] = useState(false);
+
+  useCommand('settings.discord', { run: () => setDiscordOpen(true) });
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
       setEvalParam(window.location.search.includes('eval=1'));
     }
   }, [pathname]);
+
+  useEffect(() => {
+    fetch(`${API_BASE}/api/platform/discord/status`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d) setDiscordConnected(Boolean(d.bot_configured || d.webhook_configured));
+      })
+      .catch(() => {});
+  }, []);
 
   const showEvalStudios =
     evalParam ||
@@ -94,6 +109,16 @@ export function StudioHeader() {
 
         <div className="flex items-center gap-2">
           <button
+            type="button"
+            onClick={() => setDiscordOpen(true)}
+            title="Connect Discord bot or channel webhook"
+            aria-label="Connect Discord bot or channel webhook"
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-control border border-line bg-surface text-xs font-mono text-fg-muted hover:text-fg-soft hover:border-line-strong cursor-pointer"
+          >
+            <span className={`w-2 h-2 rounded-full ${discordConnected ? 'bg-success' : 'bg-[#5865F2]'}`} />
+            <span className="hidden sm:inline">Discord</span>
+          </button>
+          <button
             onClick={openPalette}
             aria-label={`Command palette (${shortcut})`}
             className="hidden sm:flex items-center gap-2 px-2.5 py-1 rounded-control border border-line bg-surface text-xs text-fg-muted hover:text-fg-soft hover:border-line-strong cursor-pointer"
@@ -104,6 +129,11 @@ export function StudioHeader() {
           <ServiceStatus appVersion={APP_VERSION} />
         </div>
       </div>
+      <DiscordSetupModal
+        isOpen={discordOpen}
+        onClose={() => setDiscordOpen(false)}
+        onStatusChange={setDiscordConnected}
+      />
     </header>
   );
 }

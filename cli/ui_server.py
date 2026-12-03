@@ -134,7 +134,27 @@ def build_unified_app(
         except Exception:
             pass
         start_ci_workspace_worker()
-        yield
+        started_bridge = False
+        try:
+            from conformance.discord_bridge import resolve_discord_settings, start_gateway_bridge
+            from services.orchestrator_service.app.routers.cloud_models import make_discord_interaction_handler
+
+            ds = resolve_discord_settings(workspace=resolved_ws)
+            if ds.get("gateway_bridge_enabled") and ds.get("bot_token"):
+                start_gateway_bridge(str(ds["bot_token"]), make_discord_interaction_handler())
+                started_bridge = True
+        except Exception:
+            pass
+        try:
+            yield
+        finally:
+            if started_bridge:
+                try:
+                    from conformance.discord_bridge import stop_gateway_bridge
+
+                    stop_gateway_bridge()
+                except Exception:
+                    pass
 
     app = FastAPI(
         title="Archon Native Platform",

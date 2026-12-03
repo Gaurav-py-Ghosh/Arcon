@@ -7,7 +7,7 @@
     {
       "name": "Presentation",
       "description": "Delivery entrypoints: CLI automation commands (cli.*) and Studio HTTP API router (conformance.studio.api). Translates user or CI input into application workflows.",
-      "match_patterns": ["cli", "cli.main", "cli.tui", "cli.heal_ci", "cli.approval_gate", "cli.ui_server", "cli.models_cmd", "*studio.api*"]
+      "match_patterns": ["cli", "cli.main", "cli.tui", "cli.heal_ci", "cli.approval_gate", "cli.ui_server", "cli.models_cmd", "cli.discord_cmd", "*studio.api*"]
     },
     {
       "name": "Application",
@@ -22,7 +22,7 @@
     {
       "name": "Infrastructure",
       "description": "External integration drivers, local runner adapters, and renderers: External/GPU LLM provider client adapters (classifier_agent.py, kev_classifier.py), Jenkins trigger adapter (jenkins.py), local runner adapter (cli.runner.*), GitHub/session I/O, and vis-network HTML generator (visualize.py).",
-      "match_patterns": ["*classifier_agent*", "*kev_classifier*", "*visualize*", "*jenkins*", "*github_import*", "*session*", "*cli.runner*", "*platform_config*", "*llm_gateway*"]
+      "match_patterns": ["*classifier_agent*", "*kev_classifier*", "*visualize*", "*jenkins*", "*github_import*", "*session*", "*cli.runner*", "*platform_config*", "*llm_gateway*", "*discord_bridge*"]
     },
     {
       "name": "Observability",

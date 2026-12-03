@@ -42,6 +42,10 @@ def _resolve_change_target(project: str = "archon", root: Optional[Path] = None)
         demo = base_root / "test_codebases" / "ecommerce_platform"
         if demo.is_dir():
             return demo, "ecommerce_platform"
+    elif key == "workspace":
+        ws_env = (os.getenv("WORKSPACE_ROOT") or "").strip()
+        if ws_env and Path(ws_env).is_dir():
+            return Path(ws_env).resolve(), "workspace"
     return base_root, "archon"
 
 

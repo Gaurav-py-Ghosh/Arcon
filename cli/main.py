@@ -563,7 +563,9 @@ def ui_command(target: str, port: int, eval_mode: bool, dev_mode: bool, no_open:
 
 
 from cli.models_cmd import models_group  # noqa: E402
+from cli.discord_cmd import discord_group  # noqa: E402
 cli.add_command(models_group)
+cli.add_command(discord_group)
 
 
 @cli.command("heal")
@@ -684,6 +686,17 @@ def ci_gate_command(
     wa_phone_id = os.environ.get("WHATSAPP_PHONE_NUMBER_ID", "").strip() or None
     wa_to = os.environ.get("WHATSAPP_TO", "").strip() or None
     ci_secret = os.environ.get("ARCHON_CI_SECRET", "").strip() or None
+    if not discord_url or not discord_bot_token or not discord_channel_id or not ci_secret:
+        try:
+            from conformance.discord_bridge import resolve_discord_settings
+
+            ds = resolve_discord_settings(workspace=Path(target).resolve() if Path(target).exists() else None)
+            discord_url = discord_url or (str(ds.get("webhook_url") or "").strip() or None)
+            discord_bot_token = discord_bot_token or (str(ds.get("bot_token") or "").strip() or None)
+            discord_channel_id = discord_channel_id or (str(ds.get("channel_id") or "").strip() or None)
+            ci_secret = ci_secret or (str(ds.get("ci_secret") or "").strip() or None)
+        except Exception:
+            pass
 
     if norm_stage == "notify":
         sent = send_status_notification(

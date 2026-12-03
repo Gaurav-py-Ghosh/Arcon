@@ -118,4 +118,11 @@ archon apply-heal archon_heal_out/heal_report.json --verify
 # Trigger remote interactive approval gate (Mobile Diff UI / WhatsApp / ntfy / Discord):
 archon ci-gate --stage heal-control --audit-json archon_ci_out/audit_report.json --decision-out gate1.json
 archon ci-gate --stage accept-changes --heal-report archon_heal_out/heal_report.json --diff-file archon_heal_out/heal_diff.patch --decision-out gate2.json
+
+# Self-serve Discord bot invite, slash command sync & local Gateway bridge:
+archon discord setup --bot-token "<BOT_TOKEN>" --bridge
+archon discord invite --open
+archon discord sync-commands
+archon discord test
+archon discord bridge
 ================================================================================
