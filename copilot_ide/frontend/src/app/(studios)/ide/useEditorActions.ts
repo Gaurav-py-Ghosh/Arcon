@@ -359,7 +359,11 @@ export function useEditorActions(ide: IdeProps & IdeStore) {
       setActiveTabPath(resolvedPath);
       setEditorContent(keptText);
       setIsDirty(false);
-      setAgentEdits(prev => [...prev, { id: `heal-${Date.now()}`, path: resolvedPath, name, before, after: keptText, summary }]);
+      const editId =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? `heal-${crypto.randomUUID()}`
+          : `heal-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      setAgentEdits(prev => [...prev, { id: editId, path: resolvedPath, name, before, after: keptText, summary }]);
       window.dispatchEvent(new CustomEvent('archon:workspace-mutated'));
       setLastAppliedNotice(null);
       toast({ tone: 'success', title: `Healed & saved ${name}` });
