@@ -127,7 +127,7 @@ export function useIdeStore() {
   const [rightPanelTab, setRightPanelTab] = useState<'agent' | 'conformance'>('agent');
   const [violationMarkers, setViolationMarkers] = useState<ViolationMarker[]>([]);
   const [liveConformance, setLiveConformance] = useState<LiveConformanceSummary | null>(null);
-  const [showBottomPanel, setShowBottomPanel] = useState<boolean>(true);
+  const [showBottomPanel, setShowBottomPanel] = useState<boolean>(false);
   const [bottomTab, setBottomTab] = useState<'terminal' | 'output' | 'diagnostics'>('terminal');
 
   // Interactive Multi-Terminal State

@@ -87,8 +87,8 @@ export function AgentChat() {
       {/* ── 4. Archon Agent Chat Panel (Right, resizable) ─────────── */}
       <div style={{ width: panel.size }} className="bg-surface border-l border-line-subtle flex flex-col flex-shrink-0 overflow-hidden select-none relative">
         
-        {/* Switchable Tabs: API Copilot vs Conformance */}
-        <div className="h-[32px] flex flex-shrink-0 border-b border-line-subtle bg-canvas text-xs font-mono select-none">
+        {/* Single Crisp Header Bar: Agent | Conformance + New Chat */}
+        <div className="h-[38px] flex items-stretch flex-shrink-0 border-b border-line-subtle bg-canvas text-xs font-mono select-none">
           <button
             onClick={() => setRightPanelTab('agent')}
             className={`flex-1 flex items-center justify-center gap-1.5 cursor-pointer border-b-2 transition-all ${
@@ -116,62 +116,24 @@ export function AgentChat() {
               </span>
             )}
           </button>
+          {rightPanelTab === 'agent' && (
+            <button
+              onClick={handleNewChat}
+              title="New chat"
+              aria-label="New chat"
+              className="px-2.5 text-fg-subtle hover:text-fg-soft hover:bg-surface/60 border-l border-line-subtle cursor-pointer flex items-center justify-center flex-shrink-0"
+            >
+              <Icons.Trash />
+            </button>
+          )}
         </div>
 
         {/* Conformance overlay keeps AgentChat mounted underneath so chat history is preserved */}
         {rightPanelTab === 'conformance' && (
-          <div className="absolute inset-x-0 bottom-0 top-[32px] z-20 bg-surface flex flex-col min-h-0 select-text">
+          <div className="absolute inset-x-0 bottom-0 top-[38px] z-20 bg-surface flex flex-col min-h-0 select-text">
             <ConformancePanel />
           </div>
         )}
-
-        <div className="px-3 py-2 border-b border-line-subtle bg-canvas flex justify-between items-center gap-2 min-w-0">
-          <div className="flex items-center gap-1.5 min-w-0 flex-1">
-            <div className="w-5 h-5 rounded-control bg-raised border border-line flex items-center justify-center p-0.5 flex-shrink-0">
-              <img src="/aionlabs.svg" alt="Archon" className="w-full h-full object-contain" />
-            </div>
-            <span className="text-sm font-mono font-bold text-fg tracking-tight whitespace-nowrap flex-shrink-0">
-              Archon Agent
-            </span>
-            <span 
-              className="text-xs font-mono text-accent-fg px-1.5 py-0.2 bg-accent/10 rounded-control border border-accent/20 truncate max-w-[110px] inline-block"
-              title={selectedModel}
-            >
-              {selectedModel}
-            </span>
-          </div>
-
-          <div className="flex items-center gap-1.5 flex-shrink-0">
-            <button
-              onClick={() => handleCyclePermissionMode()}
-              title="Cycle permission mode (Shift+Tab): Ask Approval → Auto-Edit → Full Auto"
-              className={`px-2 py-0.5 rounded-control text-xs font-mono transition-all flex items-center gap-1 cursor-pointer border whitespace-nowrap ${
-                permissionMode === 'full_auto'
-                  ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 font-bold'
-                  : permissionMode === 'auto_edit'
-                    ? 'bg-accent/20 text-accent-fg border-accent/40 font-bold'
-                    : 'bg-raised text-fg-subtle border-line hover:text-fg-muted'
-              }`}
-            >
-              <Icons.Sparkles />
-              <span>
-                {permissionMode === 'full_auto'
-                  ? 'Full Auto'
-                  : permissionMode === 'auto_edit'
-                    ? 'Auto-Edit'
-                    : 'Ask Approval'}
-              </span>
-            </button>
-
-            <button
-              onClick={handleNewChat}
-              title="Clear Chat History" aria-label="Clear Chat History"
-              className="text-fg-subtle hover:text-fg-soft text-xs font-mono p-1 rounded-control hover:bg-overlay cursor-pointer flex-shrink-0"
-            >
-              <Icons.Trash />
-            </button>
-          </div>
-        </div>
 
         {/* Agent edits applied this session, newest first, each revertible */}
         {agentEdits.length > 0 && (
@@ -212,24 +174,6 @@ export function AgentChat() {
             </ul>
           </details>
         )}
-
-        <div className="px-3 py-1.5 bg-canvas border-b border-line-subtle/60 flex items-center justify-between text-xs font-mono">
-          <label className="flex items-center gap-1.5 cursor-pointer text-fg-muted">
-            <input
-              type="checkbox"
-              checked={includeFileContext}
-              onChange={(e) => setIncludeFileContext(e.target.checked)}
-              className="rounded-control border-line bg-raised text-accent focus:ring-0 cursor-pointer"
-            />
-            <span>Include active file in context</span>
-          </label>
-          {activeTab && includeFileContext && (
-            <span className="text-accent-fg truncate max-w-[130px] font-medium flex items-center gap-1" title={activeTab.path}>
-              <Icons.FileCode />
-              <span className="truncate">{activeTab.name}</span>
-            </span>
-          )}
-        </div>
 
         <div ref={chatScrollRef} className="flex-1 overflow-y-auto p-3.5 space-y-4 custom-scrollbar select-text">
           {agentMessages.map((msg) => (
@@ -494,33 +438,30 @@ export function AgentChat() {
           )}
         </div>
 
-        {activeTab && (
-          <div className="p-2 border-t border-line-subtle/60 bg-canvas flex items-center gap-1.5 overflow-x-auto custom-scrollbar select-none">
+        {activeTab && agentMessages.length <= 1 && (
+          <div className="px-3 pt-2 pb-1 bg-canvas flex items-center gap-1.5 overflow-x-auto custom-scrollbar select-none">
             <button
               onClick={() => handleSendAgentMessage(`Refactor ${activeTab.path} to improve code cleanliness, maintainability, and error handling. Output the updated code.`)}
-              className="whitespace-nowrap px-2 py-1 rounded-control text-xs font-mono bg-raised hover:bg-overlay text-fg-muted hover:text-accent-fg border border-line transition-colors cursor-pointer flex items-center gap-1"
+              className="whitespace-nowrap px-2.5 py-1 rounded-full text-xs bg-surface hover:bg-raised text-fg-muted hover:text-fg border border-line transition-colors cursor-pointer"
             >
-              <Icons.Bolt />
-              <span>Refactor & Apply</span>
+              Refactor
             </button>
             <button
               onClick={() => handleSendAgentMessage(`Review ${activeTab.path} for any bugs or edge cases, fix them, and provide the updated complete implementation.`)}
-              className="whitespace-nowrap px-2 py-1 rounded-control text-xs font-mono bg-raised hover:bg-overlay text-fg-muted hover:text-accent-fg border border-line transition-colors cursor-pointer flex items-center gap-1"
+              className="whitespace-nowrap px-2.5 py-1 rounded-full text-xs bg-surface hover:bg-raised text-fg-muted hover:text-fg border border-line transition-colors cursor-pointer"
             >
-              <Icons.Diagnostics />
-              <span>Fix Bugs</span>
+              Fix Bugs
             </button>
             <button
               onClick={() => handleSendAgentMessage(`Explain what ${activeTab.path} does and summarize its key methods.`)}
-              className="whitespace-nowrap px-2 py-1 rounded-control text-xs font-mono bg-raised hover:bg-overlay text-fg-muted hover:text-accent-fg border border-line transition-colors cursor-pointer flex items-center gap-1"
+              className="whitespace-nowrap px-2.5 py-1 rounded-full text-xs bg-surface hover:bg-raised text-fg-muted hover:text-fg border border-line transition-colors cursor-pointer"
             >
-              <Icons.Search />
-              <span>Explain</span>
+              Explain
             </button>
           </div>
         )}
 
-        <div 
+        <div
           className="p-3 border-t border-line-subtle bg-canvas"
           onDragOver={(e) => {
             e.preventDefault();
@@ -541,7 +482,25 @@ export function AgentChat() {
             } catch {}
           }}
         >
-          <div className="relative border border-line focus-within:border-accent/50 rounded-panel bg-canvas transition-all overflow-hidden">
+          <div className="relative border border-line focus-within:border-accent/50 rounded-panel bg-surface transition-all overflow-hidden">
+            {activeTab && (
+              <div className="px-2.5 pt-2 flex items-center gap-1.5 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => setIncludeFileContext(!includeFileContext)}
+                  title={includeFileContext ? `Included in context: ${activeTab.path} (click to detach)` : `Attach ${activeTab.path} to context`}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-control text-[11px] font-mono border cursor-pointer transition-colors max-w-full ${
+                    includeFileContext
+                      ? 'bg-accent/10 border-accent/30 text-accent-fg'
+                      : 'bg-canvas border-line text-fg-subtle hover:text-fg-muted'
+                  }`}
+                >
+                  <Icons.FileCode />
+                  <span className="truncate max-w-[180px]">{includeFileContext ? activeTab.name : `Attach ${activeTab.name}`}</span>
+                  {includeFileContext && <span className="opacity-70 ml-0.5">×</span>}
+                </button>
+              </div>
+            )}
             <ContextFileChips
               contextFiles={contextFiles}
               onRemoveFile={handleRemoveContextFile}
@@ -567,16 +526,17 @@ export function AgentChat() {
                   handleSendAgentMessage();
                 }
               }}
-              placeholder="Ask Archon Agent (Enter to send, Shift+Enter for newline)..."
+              placeholder="Ask Archon Agent… (Enter to send)"
               rows={2}
               className="w-full bg-transparent text-fg-soft p-2.5 text-sm font-mono focus:outline-none resize-none custom-scrollbar placeholder-fg-subtle select-text"
             />
-            <div className="flex justify-between items-center gap-2 px-2.5 pb-2 select-none min-w-0">
-              <div className="min-w-0 flex-1 max-w-[200px] flex items-center gap-1.5">
+            <div className="flex justify-between items-center gap-1.5 px-2.5 pb-2 select-none min-w-0">
+              <div className="min-w-0 flex-1 flex items-center gap-1.5">
                 <select
+                  aria-label="Model"
                   value={selectedModel}
                   onChange={(e) => setSelectedModel(e.target.value)}
-                  className="w-full bg-raised hover:bg-overlay text-fg-muted hover:text-fg-soft text-xs font-mono rounded-control px-2 py-1 border border-line focus:outline-none cursor-pointer truncate"
+                  className="min-w-0 max-w-[140px] bg-raised hover:bg-overlay text-fg-muted hover:text-fg-soft text-xs font-mono rounded-control px-2 py-1 border border-line focus:outline-none cursor-pointer truncate"
                   title={selectedModel}
                 >
                   {models.map(m => (
@@ -585,7 +545,7 @@ export function AgentChat() {
                 </select>
                 <button
                   onClick={() => { setShowApiKeysModal(true); fetchApiKeyStatus(); }}
-                  title="Configure Cloud LLM API Keys" aria-label="Configure Cloud LLM API Keys"
+                  title="Models & API keys" aria-label="Models & API keys"
                   className="flex-shrink-0 text-fg-subtle hover:text-accent-fg bg-raised hover:bg-selected p-1 rounded-control border border-line cursor-pointer transition-colors"
                 >
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -593,12 +553,29 @@ export function AgentChat() {
                     <path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/>
                   </svg>
                 </button>
+                <button
+                  onClick={() => handleCyclePermissionMode()}
+                  title="Permission mode (Shift+Tab): Ask Approval → Auto-Edit → Full Auto"
+                  className={`flex-shrink-0 px-2 py-1 rounded-control text-[11px] font-mono transition-colors cursor-pointer border whitespace-nowrap ${
+                    permissionMode === 'full_auto'
+                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40 font-semibold'
+                      : permissionMode === 'auto_edit'
+                        ? 'bg-accent/15 text-accent-fg border-accent/40 font-semibold'
+                        : 'bg-raised text-fg-subtle border-line hover:text-fg-muted'
+                  }`}
+                >
+                  {permissionMode === 'full_auto'
+                    ? 'Full Auto'
+                    : permissionMode === 'auto_edit'
+                      ? 'Auto-Edit'
+                      : 'Ask'}
+                </button>
               </div>
 
               {agentLoading ? (
               <button
                 onClick={handleStopAgent}
-                className="flex-shrink-0 whitespace-nowrap px-3.5 py-1.5 rounded-control text-xs font-mono font-bold flex items-center gap-1.5 cursor-pointer bg-danger/15 text-danger-fg border border-danger/40 hover:bg-danger/25"
+                className="flex-shrink-0 whitespace-nowrap px-3 py-1 rounded-control text-xs font-mono font-semibold flex items-center gap-1.5 cursor-pointer bg-danger/15 text-danger-fg border border-danger/40 hover:bg-danger/25"
               >
                 <span className="w-2 h-2 bg-current rounded-[1px]" />
                 <span>Stop</span>
@@ -607,9 +584,9 @@ export function AgentChat() {
               <button
                 onClick={() => handleSendAgentMessage()}
                 disabled={!agentInput.trim() || agentLoading}
-                className={`flex-shrink-0 whitespace-nowrap px-3.5 py-1.5 rounded-control text-xs font-mono font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                className={`flex-shrink-0 whitespace-nowrap px-3 py-1 rounded-control text-xs font-mono font-semibold transition-all flex items-center gap-1 cursor-pointer ${
                   agentInput.trim() && !agentLoading
-                    ? 'bg-accent hover:bg-accent-strong text-white '
+                    ? 'bg-accent hover:bg-accent-strong text-white'
                     : 'bg-selected text-fg-subtle cursor-not-allowed'
                 }`}
               >

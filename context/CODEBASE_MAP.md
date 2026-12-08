@@ -107,11 +107,19 @@ File-by-file navigation index for Archon on branch `main`. Update this file when
 - `services/ingestion_service/app/` (:8002) — `main.py`, `config.py`, `chunker.py`, `scip_extractor.py` (also bundled into orchestrator Azure image).
 - `services/evaluation_service/app/` (:8003, `eval` profile) — `main.py`, `config.py`, `evaluator.py`, `judge.py`, `metrics.py`, `questions.py`, `codebase_questions.py`, `corpus_loader.py`, `ablation_runner.py`, `storage.py`, `R2ABENCH/`.
 
+### `copilot_ide/frontend/src/app/(studios)/` — Studio Routes
+- `StudioHeader.tsx`, `ServiceStatus.tsx`, `CommandPalette.tsx`, `ModelsContext.tsx`, `layout.tsx` — Shared top navigation shell (3 core studios + Discord status pill + compact `Ctrl+K` palette + minimal service health dot).
+- `ide/` — Code Editor studio (`page.tsx`, `Sidebar.tsx`, `EditorPane.tsx`, `AgentChat.tsx`, `IdeDialogs.tsx`, `TerminalPanel.tsx`, `ConformancePanel.tsx`, `useIdeStore.ts`).
+- `architect/` — Architecture design studio (`page.tsx`).
+- `conformance/` — Conformance audit & graph studio (`page.tsx`).
+- `discord/` — Dedicated self-serve Discord Bot & Channel Integration portal (`page.tsx`, `DiscordPortal.tsx`).
+- `ask/`, `evaluation/` — Evaluation/RAG studios (surfaced when `?eval=1` or eval mode is enabled).
+
 ### `copilot_ide/frontend/src/app/components/` — Organized UI Modules
 - `architect/` — `ArcGenStudio.tsx`, `ArcGenLlmSettings.tsx`, `AgentObservabilityPanel.tsx`, `ArchitectureDiagramViewer.tsx`, `ArchitectureGraph.tsx`, `AtamTradeoffMatrixView.tsx`, `JuryPanel.tsx`, `LlmSetupModal.tsx`, `QualitativeAnalysisView.tsx`.
 - `conformance/` — `ConformanceStudio.tsx`, `ConformanceCanvas.tsx`, `BlueprintVsActual.tsx`, `ViolationInsight.tsx`, `RulesetImport.tsx`, `GpuControl.tsx`, `forceLayout.ts`, `forceLayout.worker.ts`, `types.ts`, `archonAuditSnapshot.json`.
 - `evaluation/` — `EvaluationDashboard.tsx`, `ExecutiveOverview.tsx`, `Exercise1Models.tsx`–`Exercise6MultiHop.tsx`, `AblationTab.tsx`, `ArchonGuardTab.tsx`, `ClassifierBenchmarkTab.tsx`, `ConformanceEngineTab.tsx`, `HallucinationExplainer.tsx`, `JuryEvaluationTab.tsx`, `JsonDataModal.tsx`, JSON/TS datasets.
-- `workspace/` — `CodeKnowledgeGraph.tsx`, `ContextFileChips.tsx`, `AutoForkPromptModal.tsx`, `GitHubOpenModal.tsx`, `SourcegraphIndexDrawer.tsx`, `commandsContext.ts`, `useRunner.ts`.
+- `workspace/` — `CodeKnowledgeGraph.tsx`, `ContextFileChips.tsx`, `AutoForkPromptModal.tsx`, `DiscordSetupModal.tsx`, `GitHubOpenModal.tsx`, `SourcegraphIndexDrawer.tsx`, `commandsContext.ts`, `useRunner.ts`.
 - `ui/` — `Dialog.tsx`, `Feedback.tsx`, `Icons.tsx`, `ResizeHandle.tsx`, `RouteDial.tsx`, `StateViews.tsx`, `markdown/{CodeBlock.tsx,FormattedMarkdown.tsx}`.
 
 ### `copilot_ide/{docs,benchmarks,scripts}/`

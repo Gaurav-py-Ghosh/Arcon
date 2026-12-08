@@ -1,54 +1,50 @@
 "use client";
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Dialog } from '../../components/ui/Dialog';
 import { Icons } from '../../components/ui/Icons';
 import { getFileIcon } from './FileTree';
 import { useIde } from './IdeContext';
 import { API_BASE } from '@/lib/api';
 
-/* -- Open project, API keys and quick-open dialogs - */
+type CloudProviderId = 'openai' | 'anthropic' | 'gemini' | 'groq' | 'freellmapi';
+
+const CLOUD_PROVIDERS: Array<{
+  id: CloudProviderId;
+  name: string;
+  models: string;
+  placeholder: string;
+  allowClearEnv?: boolean;
+}> = [
+  { id: 'openai', name: 'OpenAI', models: 'gpt-4.1 · o3 · o4-mini', placeholder: 'sk-...' },
+  { id: 'anthropic', name: 'Anthropic', models: 'claude-sonnet-4 · claude-haiku-4', placeholder: 'sk-ant-...' },
+  { id: 'gemini', name: 'Google Gemini', models: 'gemini-2.5-pro · gemini-2.5-flash', placeholder: 'AIza... or AQ....' },
+  { id: 'groq', name: 'Groq Cloud', models: 'gpt-oss-120b · qwen3', placeholder: 'gsk_...', allowClearEnv: false },
+  { id: 'freellmapi', name: 'FreeLLMAPI', models: 'auto router across providers', placeholder: 'freellmapi-...', allowClearEnv: false },
+];
+
+/* -- Open project, Models & API keys, and quick-open dialogs - */
 export function IdeDialogs() {
   const folderInputRef = useRef<HTMLInputElement | null>(null);
+  const [workspaceTab, setWorkspaceTab] = useState<'open' | 'scaffold'>('open');
   const [browsing, setBrowsing] = useState(false);
   const [browseDirData, setBrowseDirData] = useState<{ current_path: string; parent_path: string | null; directories: { name: string; path: string }[] } | null>(null);
+
+  const [modelsTab, setModelsTab] = useState<'local' | 'cloud'>('local');
+  const [selectedProvider, setSelectedProvider] = useState<CloudProviderId>('openai');
   const [localNameInput, setLocalNameInput] = useState('vllm');
   const [localUrlInput, setLocalUrlInput] = useState('http://127.0.0.1:8080/v1');
   const [localModelInput, setLocalModelInput] = useState('');
   const [localKindInput, setLocalKindInput] = useState<'openai_compat' | 'ollama'>('openai_compat');
   const [localStatusMsg, setLocalStatusMsg] = useState('');
+  const [probingLocal, setProbingLocal] = useState(false);
   const [localEndpoints, setLocalEndpoints] = useState<Record<string, { name: string; kind: string; base_url: string; reachable: boolean; models: string[] }>>({});
+
   const [initBlueprint, setInitBlueprint] = useState<'clean' | 'layered' | 'mvc'>('clean');
   const [initStack, setInitStack] = useState<'python' | 'ts' | 'fullstack' | 'none'>('python');
   const [initPrompt, setInitPrompt] = useState('');
   const [initializingApp, setInitializingApp] = useState(false);
   const [initError, setInitError] = useState('');
 
-  const handleFolderPicked = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
-    const firstRel = files[0].webkitRelativePath || files[0].name;
-    const folderName = firstRel.split('/')[0] || files[0].name;
-    try {
-      const res = await fetch(`${API_BASE}/api/workspace/resolve-folder?name=${encodeURIComponent(folderName)}`);
-      if (res.ok) {
-        const data = await res.json();
-        setProjectPathInput(data.path);
-        return;
-      }
-    } catch {}
-    setProjectPathInput(folderName);
-  };
-
-  const loadDirectories = async (path?: string) => {
-    try {
-      const url = path ? `${API_BASE}/api/workspace/browse-directory?path=${encodeURIComponent(path)}` : `${API_BASE}/api/workspace/browse-directory`;
-      const res = await fetch(url);
-      if (res.ok) {
-        const data = await res.json();
-        setBrowseDirData(data);
-      }
-    } catch {}
-  };
   const {
     allFiles,
     apiKeyInputs,
@@ -77,22 +73,85 @@ export function IdeDialogs() {
     showQuickOpen,
   } = useIde();
 
+  useEffect(() => {
+    const onTabEvent = (ev: Event) => {
+      const tab = (ev as CustomEvent<{ tab?: 'open' | 'scaffold' }>).detail?.tab;
+      if (tab === 'open' || tab === 'scaffold') setWorkspaceTab(tab);
+    };
+    window.addEventListener('archon:workspace-modal-tab', onTabEvent);
+    return () => window.removeEventListener('archon:workspace-modal-tab', onTabEvent);
+  }, []);
+
+  const probeLocalEndpoints = async () => {
+    setProbingLocal(true);
+    try {
+      const r = await fetch(`${API_BASE}/api/platform/local-endpoints`);
+      if (r.ok) {
+        const d = await r.json();
+        setLocalEndpoints(d.local_endpoints || {});
+      }
+    } catch {
+      // ignore offline
+    } finally {
+      setProbingLocal(false);
+    }
+  };
+
+  useEffect(() => {
+    if (showApiKeysModal) {
+      void probeLocalEndpoints();
+    }
+  }, [showApiKeysModal]);
+
+  const handleFolderPicked = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    const firstRel = files[0].webkitRelativePath || files[0].name;
+    const folderName = firstRel.split('/')[0] || files[0].name;
+    try {
+      const res = await fetch(`${API_BASE}/api/workspace/resolve-folder?name=${encodeURIComponent(folderName)}`);
+      if (res.ok) {
+        const data = await res.json();
+        setProjectPathInput(data.path);
+        return;
+      }
+    } catch {}
+    setProjectPathInput(folderName);
+  };
+
+  const loadDirectories = async (path?: string) => {
+    try {
+      const url = path ? `${API_BASE}/api/workspace/browse-directory?path=${encodeURIComponent(path)}` : `${API_BASE}/api/workspace/browse-directory`;
+      const res = await fetch(url);
+      if (res.ok) {
+        const data = await res.json();
+        setBrowseDirData(data);
+      }
+    } catch {}
+  };
+
+  const activeProviderMeta = CLOUD_PROVIDERS.find(p => p.id === selectedProvider) ?? CLOUD_PROVIDERS[0];
+  const activeKeyInfo = apiKeys[selectedProvider];
+  const activeTest = apiKeyTestStatus[selectedProvider];
+  const canClearSelected =
+    Boolean(activeKeyInfo?.configured) &&
+    (activeProviderMeta.allowClearEnv === false ? activeKeyInfo?.source !== 'env' : true);
+
   return (
     <>
-      {/* ── Open / Create Project Workspace Modal ─────────────────── */}
+      {/* ── Workspace Dialog (2 Tabs: Open Workspace | New App) ─── */}
       {showOpenProjectModal && (
-        <Dialog onClose={() => setShowOpenProjectModal(false)} label="Open or create a project" className="flex items-center justify-center p-4" backdrop="backdrop:bg-black/80 backdrop:backdrop-blur-sm" closeOnBackdrop={false}>
-          <div className="bg-surface border border-line rounded-dialog max-w-[550px] w-full p-6 shadow-raised space-y-4">
-            <div className="flex justify-between items-center border-b border-line pb-3">
+        <Dialog onClose={() => setShowOpenProjectModal(false)} label="Workspace" className="flex items-center justify-center p-4" backdrop="backdrop:bg-black/80 backdrop:backdrop-blur-sm" closeOnBackdrop={false}>
+          <div className="bg-surface border border-line rounded-dialog max-w-[540px] w-full shadow-raised overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-line-subtle bg-canvas flex justify-between items-center">
               <div className="flex items-center gap-2.5">
                 <div className="w-6 h-6 rounded-control bg-raised border border-line flex items-center justify-center p-0.5">
                   <img src="/aionlabs.svg" alt="Archon" className="w-full h-full object-contain" />
                 </div>
-                <h3 className="text-lg font-mono font-bold text-fg">
-                  Open or Create Folder / Project Workspace
-                </h3>
+                <h3 className="text-base font-semibold text-fg">Workspace</h3>
               </div>
-              <button aria-label="Close"
+              <button
+                aria-label="Close"
                 onClick={() => setShowOpenProjectModal(false)}
                 className="text-fg-subtle hover:text-fg-soft p-1 cursor-pointer"
               >
@@ -100,622 +159,559 @@ export function IdeDialogs() {
               </button>
             </div>
 
-            <div className="space-y-2">
-              <label className="text-xs font-mono text-fg-muted">
-                Choose local folder or enter path:
-              </label>
-              <div className="flex gap-2">
-                <input
-                  type="file"
-                  ref={folderInputRef}
-                  // @ts-ignore
-                  webkitdirectory=""
-                  directory=""
-                  multiple
-                  className="hidden"
-                  onChange={handleFolderPicked}
-                />
-                <input
-                  type="text"
-                  value={projectPathInput}
-                  onChange={(e) => setProjectPathInput(e.target.value)}
-                  placeholder="e.g. ~/Projects/my-app, /home/user/Projects/my-app, or test_codebases/ecommerce_platform"
-                  className="flex-1 bg-canvas border border-line rounded-control px-3 py-2 text-sm font-mono text-fg focus:outline-none focus:border-accent"
-                />
-                <button
-                  type="button"
-                  onClick={() => folderInputRef.current?.click()}
-                  title="Choose folder from Windows Explorer"
-                  className="bg-raised hover:bg-overlay text-accent-fg border border-line px-3 py-2 rounded-control text-sm font-mono font-medium flex items-center gap-1.5 cursor-pointer flex-shrink-0"
-                >
-                  <Icons.FolderClosed />
-                  <span>Browse...</span>
-                </button>
-                <button
-                  onClick={() => handleOpenProject(projectPathInput, false)}
-                  className="bg-selected hover:bg-[#334155] text-fg-soft px-3.5 py-2 rounded-control text-sm font-mono font-semibold transition-all cursor-pointer border border-[#334155]"
-                >
-                  Open
-                </button>
-                <button
-                  onClick={() => handleOpenProject(projectPathInput, true)}
-                  title="Create folder and initialize project if missing"
-                  className="bg-accent-strong hover:bg-accent-hover text-white px-3.5 py-2 rounded-control text-sm font-mono font-semibold transition-all cursor-pointer flex items-center gap-1.5 flex-shrink-0"
-                >
-                  <Icons.Sparkles />
-                  <span>Create & Open</span>
-                </button>
-              </div>
+            {/* Mode Tabs */}
+            <div className="flex border-b border-line-subtle bg-canvas px-5 text-xs font-medium">
+              <button
+                type="button"
+                onClick={() => setWorkspaceTab('open')}
+                className={`px-3 py-2 border-b-2 transition-colors cursor-pointer ${
+                  workspaceTab === 'open'
+                    ? 'border-accent text-fg'
+                    : 'border-transparent text-fg-subtle hover:text-fg-soft'
+                }`}
+              >
+                Open Workspace
+              </button>
+              <button
+                type="button"
+                onClick={() => setWorkspaceTab('scaffold')}
+                className={`px-3 py-2 border-b-2 transition-colors cursor-pointer ${
+                  workspaceTab === 'scaffold'
+                    ? 'border-emerald-400 text-fg'
+                    : 'border-transparent text-fg-subtle hover:text-fg-soft'
+                }`}
+              >
+                New App (Scaffold)
+              </button>
+            </div>
 
-              <div className="flex items-center justify-between text-xs font-mono text-fg-subtle pt-0.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!browsing) loadDirectories(projectPathInput || undefined);
-                    setBrowsing(!browsing);
-                  }}
-                  className="hover:text-accent-fg flex items-center gap-1 cursor-pointer"
-                >
-                  <span>{browsing ? '▾ Hide visual folder browser' : '▸ Quick visual folder browser'}</span>
-                </button>
-              </div>
-              {browsing && browseDirData && (
-                <div className="bg-canvas border border-line rounded-control p-2.5 max-h-40 overflow-y-auto space-y-1 text-xs font-mono">
-                  <div className="text-fg-subtle flex items-center justify-between gap-2 pb-1 border-b border-line-subtle">
-                    <span className="truncate" title={browseDirData.current_path}>📂 {browseDirData.current_path}</span>
-                    <div className="flex items-center gap-2 flex-shrink-0">
+            <div className="p-5 space-y-4">
+              {workspaceTab === 'open' ? (
+                <>
+                  <div className="space-y-2">
+                    <label className="text-xs text-fg-muted">Folder path</label>
+                    <div className="flex gap-2">
+                      <input
+                        type="file"
+                        ref={folderInputRef}
+                        // @ts-ignore
+                        webkitdirectory=""
+                        directory=""
+                        multiple
+                        className="hidden"
+                        onChange={handleFolderPicked}
+                      />
+                      <input
+                        type="text"
+                        value={projectPathInput}
+                        onChange={(e) => setProjectPathInput(e.target.value)}
+                        placeholder="~/Projects/my-app"
+                        className="flex-1 bg-canvas border border-line rounded-control px-3 py-2 text-sm font-mono text-fg focus:outline-none focus:border-accent"
+                      />
                       <button
                         type="button"
-                        onClick={() => loadDirectories('/mnt/c/Users')}
-                        className="text-fg-soft hover:text-accent-fg hover:underline cursor-pointer"
-                        title="Jump to host home folder (/mnt/c/Users)"
+                        onClick={() => folderInputRef.current?.click()}
+                        title="Choose folder"
+                        className="bg-raised hover:bg-overlay text-fg-soft border border-line px-3 py-2 rounded-control text-xs font-medium flex items-center gap-1.5 cursor-pointer flex-shrink-0"
                       >
-                        ⌂ Host Home
+                        <Icons.FolderClosed />
+                        <span>Browse</span>
                       </button>
-                      {browseDirData.parent_path && (
-                        <button
-                          type="button"
-                          onClick={() => loadDirectories(browseDirData.parent_path!)}
-                          className="text-accent-fg hover:underline cursor-pointer"
-                        >
-                          ⬆ Up
-                        </button>
-                      )}
                     </div>
-                  </div>
-                  {browseDirData.directories.length === 0 ? (
-                    <div className="text-fg-muted italic p-1">No subdirectories found</div>
-                  ) : (
-                    browseDirData.directories.map((dir) => (
-                      <div
-                        key={dir.path}
-                        className="flex items-center justify-between py-1 px-1.5 hover:bg-raised rounded cursor-pointer group"
+
+                    <div className="flex items-center justify-between pt-1">
+                      <button
+                        type="button"
                         onClick={() => {
-                          setProjectPathInput(dir.path);
+                          if (!browsing) loadDirectories(projectPathInput || undefined);
+                          setBrowsing(!browsing);
                         }}
-                        onDoubleClick={() => loadDirectories(dir.path)}
+                        className="text-xs text-fg-subtle hover:text-accent-fg cursor-pointer"
                       >
-                        <span className="text-fg group-hover:text-accent-fg truncate">📁 {dir.name}</span>
+                        {browsing ? '▾ Hide folder browser' : '▸ Browse server folders'}
+                      </button>
+
+                      <div className="flex items-center gap-2">
                         <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            loadDirectories(dir.path);
-                          }}
-                          className="text-fg-subtle hover:text-white px-1 text-[11px]"
+                          onClick={() => handleOpenProject(projectPathInput, true)}
+                          title="Create directory if missing"
+                          className="bg-raised hover:bg-overlay text-fg-soft border border-line px-3 py-1.5 rounded-control text-xs font-medium cursor-pointer"
                         >
-                          Open ➔
+                          Create &amp; Open
+                        </button>
+                        <button
+                          onClick={() => handleOpenProject(projectPathInput, false)}
+                          className="bg-accent-strong hover:bg-accent-hover text-white px-4 py-1.5 rounded-control text-xs font-semibold cursor-pointer"
+                        >
+                          Open
                         </button>
                       </div>
-                    ))
+                    </div>
+
+                    {browsing && browseDirData && (
+                      <div className="bg-canvas border border-line rounded-control p-2.5 max-h-40 overflow-y-auto space-y-1 text-xs font-mono">
+                        <div className="text-fg-subtle flex items-center justify-between gap-2 pb-1 border-b border-line-subtle">
+                          <span className="truncate" title={browseDirData.current_path}>📂 {browseDirData.current_path}</span>
+                          <div className="flex items-center gap-2 flex-shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => loadDirectories('/mnt/c/Users')}
+                              className="text-fg-soft hover:text-accent-fg hover:underline cursor-pointer"
+                            >
+                              Host Home
+                            </button>
+                            {browseDirData.parent_path && (
+                              <button
+                                type="button"
+                                onClick={() => loadDirectories(browseDirData.parent_path!)}
+                                className="text-accent-fg hover:underline cursor-pointer"
+                              >
+                                ↑ Up
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        {browseDirData.directories.length === 0 ? (
+                          <div className="text-fg-muted italic p-1">No subdirectories found</div>
+                        ) : (
+                          browseDirData.directories.map((dir) => (
+                            <div
+                              key={dir.path}
+                              className="flex items-center justify-between py-1 px-1.5 hover:bg-raised rounded cursor-pointer group"
+                              onClick={() => setProjectPathInput(dir.path)}
+                              onDoubleClick={() => loadDirectories(dir.path)}
+                            >
+                              <span className="text-fg group-hover:text-accent-fg truncate">📁 {dir.name}</span>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  loadDirectories(dir.path);
+                                }}
+                                className="text-fg-subtle hover:text-white px-1 text-[11px]"
+                              >
+                                Enter →
+                              </button>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {recentProjects.length > 0 && (
+                    <div className="space-y-2 pt-3 border-t border-line-subtle">
+                      <div className="text-xs font-medium text-fg-muted">Recent</div>
+                      <div className="space-y-1 max-h-[160px] overflow-y-auto custom-scrollbar">
+                        {recentProjects.map((p, i) => (
+                          <button
+                            key={i}
+                            onClick={() => handleOpenProject(p, false)}
+                            className="w-full text-left px-2.5 py-2 rounded-control bg-canvas hover:bg-raised border border-line hover:border-accent/40 text-xs font-mono text-fg-muted hover:text-accent-fg transition-colors truncate flex items-center gap-2 cursor-pointer"
+                          >
+                            <Icons.FolderClosed />
+                            <span className="truncate">{p}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                   )}
+                </>
+              ) : (
+                <div className="space-y-3">
+                  <p className="text-xs text-fg-muted leading-relaxed">
+                    Generate a clean starter workspace with a live <code className="font-mono text-fg-soft">.archon/ruleset.json</code> architecture contract.
+                  </p>
+
+                  <div>
+                    <label className="block text-xs text-fg-muted mb-1">Target folder path</label>
+                    <input
+                      type="text"
+                      value={projectPathInput}
+                      onChange={(e) => setProjectPathInput(e.target.value)}
+                      placeholder="~/Projects/my-new-app (leave blank for current workspace)"
+                      className="w-full bg-canvas border border-line rounded-control px-3 py-2 text-xs font-mono text-fg focus:outline-none focus:border-accent"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs text-fg-muted mb-1">Architecture Blueprint</label>
+                      <select
+                        aria-label="Architecture Blueprint"
+                        value={initBlueprint}
+                        onChange={(e) => setInitBlueprint(e.target.value as 'clean' | 'layered' | 'mvc')}
+                        className="w-full bg-canvas border border-line rounded-control px-2.5 py-2 text-xs text-fg focus:outline-none focus:border-accent"
+                      >
+                        <option value="clean">Clean Architecture</option>
+                        <option value="layered">Layered (3-Tier)</option>
+                        <option value="mvc">MVC</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs text-fg-muted mb-1">Stack</label>
+                      <select
+                        aria-label="Target Stack"
+                        value={initStack}
+                        onChange={(e) => setInitStack(e.target.value as 'python' | 'ts' | 'fullstack' | 'none')}
+                        className="w-full bg-canvas border border-line rounded-control px-2.5 py-2 text-xs text-fg focus:outline-none focus:border-accent"
+                      >
+                        <option value="python">Python</option>
+                        <option value="ts">TypeScript / React</option>
+                        <option value="fullstack">Fullstack (Python + TS)</option>
+                        <option value="none">Contract Only (.archon/ruleset.json)</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs text-fg-muted mb-1">App description (optional)</label>
+                    <input
+                      type="text"
+                      value={initPrompt}
+                      onChange={(e) => setInitPrompt(e.target.value)}
+                      placeholder="e.g. FastAPI invoice service with Stripe webhooks"
+                      className="w-full bg-canvas border border-line rounded-control px-3 py-2 text-xs text-fg focus:outline-none focus:border-accent"
+                    />
+                  </div>
+
+                  {initError && <div className="text-xs font-mono text-danger-fg">{initError}</div>}
+
+                  <div className="flex justify-end gap-2 pt-2">
+                    <button
+                      onClick={() => setShowOpenProjectModal(false)}
+                      className="bg-raised hover:bg-overlay text-fg-muted px-3.5 py-1.5 rounded-control text-xs cursor-pointer border border-line"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      disabled={initializingApp}
+                      onClick={async () => {
+                        setInitializingApp(true);
+                        setInitError('');
+                        try {
+                          const res = await fetch(`${API_BASE}/api/platform/init`, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                              target_path: projectPathInput.trim() || undefined,
+                              create_dir: true,
+                              blueprint: initBlueprint,
+                              stack: initStack,
+                              prompt: initPrompt.trim() || undefined,
+                            }),
+                          });
+                          const data = await res.json().catch(() => ({}));
+                          if (!res.ok) {
+                            setInitError(data.detail || `Init failed (${res.status})`);
+                            return;
+                          }
+                          const targetWs = data.workspace_path || projectPathInput.trim();
+                          if (targetWs) {
+                            await handleOpenProject(targetWs, false);
+                          }
+                          const firstFile = data.created_files?.[0] || '.archon/ruleset.json';
+                          if (firstFile) {
+                            await handleOpenFile(firstFile);
+                          }
+                          window.dispatchEvent(new CustomEvent('archon:workspace-mutated'));
+                          setShowOpenProjectModal(false);
+                        } catch (err) {
+                          setInitError(String(err));
+                        } finally {
+                          setInitializingApp(false);
+                        }
+                      }}
+                      className="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white px-4 py-1.5 rounded-control text-xs font-semibold cursor-pointer flex items-center gap-1.5"
+                    >
+                      <Icons.Sparkles />
+                      <span>{initializingApp ? 'Scaffolding…' : 'Create & Scaffold'}</span>
+                    </button>
+                  </div>
                 </div>
               )}
-            </div>
-
-            <div className="space-y-2 border-t border-line-subtle pt-3">
-              <div className="text-xs font-mono text-fg-subtle uppercase tracking-wider">
-                Scaffold / Initialize Architecture (archon init)
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <select
-                  aria-label="Architecture Blueprint"
-                  value={initBlueprint}
-                  onChange={(e) => setInitBlueprint(e.target.value as 'clean' | 'layered' | 'mvc')}
-                  className="bg-canvas border border-line rounded-control px-2.5 py-1.5 text-xs font-mono text-fg focus:outline-none focus:border-accent"
-                >
-                  <option value="clean">Clean Architecture</option>
-                  <option value="layered">Layered (3-Tier)</option>
-                  <option value="mvc">MVC</option>
-                </select>
-                <select
-                  aria-label="Target Stack"
-                  value={initStack}
-                  onChange={(e) => setInitStack(e.target.value as 'python' | 'ts' | 'fullstack' | 'none')}
-                  className="bg-canvas border border-line rounded-control px-2.5 py-1.5 text-xs font-mono text-fg focus:outline-none focus:border-accent"
-                >
-                  <option value="python">Python</option>
-                  <option value="ts">TypeScript / React</option>
-                  <option value="fullstack">Fullstack (Python + TS)</option>
-                  <option value="none">Contract Only (.archon/ruleset.json)</option>
-                </select>
-              </div>
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={initPrompt}
-                  onChange={(e) => setInitPrompt(e.target.value)}
-                  placeholder="Optional app prompt (e.g. FastAPI invoice service)"
-                  className="flex-1 bg-canvas border border-line rounded-control px-3 py-1.5 text-xs font-mono text-fg focus:outline-none focus:border-accent"
-                />
-                <button
-                  type="button"
-                  disabled={initializingApp}
-                  onClick={async () => {
-                    setInitializingApp(true);
-                    setInitError('');
-                    try {
-                      const res = await fetch(`${API_BASE}/api/platform/init`, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                          target_path: projectPathInput.trim() || undefined,
-                          create_dir: true,
-                          blueprint: initBlueprint,
-                          stack: initStack,
-                          prompt: initPrompt.trim() || undefined,
-                        }),
-                      });
-                      const data = await res.json().catch(() => ({}));
-                      if (!res.ok) {
-                        setInitError(data.detail || `Init failed (${res.status})`);
-                        return;
-                      }
-                      const targetWs = data.workspace_path || projectPathInput.trim();
-                      if (targetWs) {
-                        await handleOpenProject(targetWs, false);
-                      }
-                      const firstFile = data.created_files?.[0] || '.archon/ruleset.json';
-                      if (firstFile) {
-                        await handleOpenFile(firstFile);
-                      }
-                      window.dispatchEvent(new CustomEvent('archon:workspace-mutated'));
-                      setShowOpenProjectModal(false);
-                    } catch (err) {
-                      setInitError(String(err));
-                    } finally {
-                      setInitializingApp(false);
-                    }
-                  }}
-                  className="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white px-3 py-1.5 rounded-control text-xs font-mono font-semibold cursor-pointer flex items-center gap-1.5 flex-shrink-0"
-                >
-                  <Icons.Sparkles />
-                  <span>{initializingApp ? 'Initializing...' : 'Initialize & Scaffold'}</span>
-                </button>
-              </div>
-              {initError && <div className="text-xs font-mono text-danger-fg">{initError}</div>}
-            </div>
-
-            {recentProjects.length > 0 && (
-              <div className="space-y-2 pt-2 border-t border-line-subtle">
-                <div className="text-xs font-mono text-fg-subtle uppercase tracking-wider">
-                  Recent Workspaces:
-                </div>
-                <div className="space-y-1.5 max-h-[160px] overflow-y-auto custom-scrollbar">
-                  {recentProjects.map((p, i) => (
-                    <button
-                      key={i}
-                      onClick={() => handleOpenProject(p, false)}
-                      className="w-full text-left p-2 rounded-control bg-canvas hover:bg-raised border border-line hover:border-accent/40 text-sm font-mono text-fg-muted hover:text-accent-fg transition-colors truncate flex items-center gap-2 cursor-pointer"
-                    >
-                      <Icons.FolderClosed />
-                      <span className="truncate">{p}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            <div className="flex justify-end pt-2">
-              <button
-                onClick={() => setShowOpenProjectModal(false)}
-                className="bg-raised hover:bg-overlay text-fg-muted px-4 py-1.5 rounded-control text-sm font-mono cursor-pointer border border-line"
-              >
-                Cancel
-              </button>
             </div>
           </div>
         </Dialog>
       )}
 
-      {/* ── Cloud LLM API Keys Settings Modal ──────────────────── */}
+      {/* ── Models & API Keys Modal (2 Tabs: Local Models | Cloud Keys) ─ */}
       {showApiKeysModal && (
-        <Dialog onClose={() => setShowApiKeysModal(false)} label="API keys" className="flex items-center justify-center p-4" backdrop="backdrop:bg-black/70 backdrop:backdrop-blur-xs">
-          <div 
+        <Dialog onClose={() => setShowApiKeysModal(false)} label="Models and API keys" className="flex items-center justify-center p-4" backdrop="backdrop:bg-black/70 backdrop:backdrop-blur-xs">
+          <div
             className="bg-surface border border-line rounded-dialog max-w-[520px] w-full shadow-raised overflow-hidden flex flex-col"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="p-4 border-b border-line-subtle bg-canvas flex items-center justify-between">
+            <div className="px-5 py-3.5 border-b border-line-subtle bg-canvas flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#60a5fa" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
                 </svg>
-                <span className="text-base font-mono font-bold text-fg">Cloud LLM API Keys</span>
+                <span className="text-base font-semibold text-fg">Models &amp; API Keys</span>
               </div>
               <button aria-label="Close" onClick={() => setShowApiKeysModal(false)} className="text-fg-subtle hover:text-fg-soft cursor-pointer">
                 <Icons.Close />
               </button>
             </div>
 
-            <div className="p-4 space-y-4 max-h-[540px] overflow-y-auto custom-scrollbar">
-              <p className="text-xs font-mono text-fg-subtle leading-relaxed">
-                Configure local servers (Ollama, LM Studio, vLLM, llama.cpp — no API key needed) and cloud API keys. Saved to <code className="text-fg-soft">~/.archon/</code> across CLI, Editor, and Architect.
-              </p>
+            <div className="flex border-b border-line-subtle bg-canvas px-5 text-xs font-medium">
+              <button
+                type="button"
+                onClick={() => setModelsTab('local')}
+                className={`px-3 py-2 border-b-2 transition-colors cursor-pointer ${
+                  modelsTab === 'local'
+                    ? 'border-emerald-400 text-fg'
+                    : 'border-transparent text-fg-subtle hover:text-fg-soft'
+                }`}
+              >
+                Local Models
+              </button>
+              <button
+                type="button"
+                onClick={() => setModelsTab('cloud')}
+                className={`px-3 py-2 border-b-2 transition-colors cursor-pointer ${
+                  modelsTab === 'cloud'
+                    ? 'border-accent text-fg'
+                    : 'border-transparent text-fg-subtle hover:text-fg-soft'
+                }`}
+              >
+                Cloud Keys
+              </button>
+            </div>
 
-              {/* Local OpenAI-Compatible & Ollama Servers */}
-              <div className="border border-emerald-500/40 rounded-panel p-3 bg-canvas space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className="text-sm font-mono font-bold text-fg">Local Models</span>
-                    <span className="text-xs font-mono text-fg-subtle truncate">Ollama · LM Studio · vLLM · llama.cpp (No API key)</span>
+            <div className="p-5 space-y-4 max-h-[520px] overflow-y-auto custom-scrollbar">
+              {modelsTab === 'local' ? (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs text-fg-muted">
+                      Connect Ollama, LM Studio, vLLM, or llama.cpp — no API key needed.
+                    </p>
+                    <button
+                      type="button"
+                      disabled={probingLocal}
+                      onClick={probeLocalEndpoints}
+                      className="text-xs bg-raised hover:bg-selected text-fg-soft px-2.5 py-1 rounded-control border border-line cursor-pointer flex-shrink-0 disabled:opacity-50"
+                    >
+                      {probingLocal ? 'Probing…' : 'Probe Local'}
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      try {
-                        const r = await fetch(`${API_BASE}/api/platform/local-endpoints`);
-                        if (r.ok) {
-                          const d = await r.json();
-                          setLocalEndpoints(d.local_endpoints || {});
-                        }
-                      } catch {}
-                    }}
-                    className="text-xs font-mono bg-raised hover:bg-selected text-fg-muted hover:text-fg px-2.5 py-1 rounded-control border border-line cursor-pointer"
-                  >
-                    Probe Local
-                  </button>
-                </div>
-                {Object.keys(localEndpoints).length > 0 && (
-                  <div className="space-y-1 text-[11px] font-mono">
-                    {Object.values(localEndpoints).map(ep => (
-                      <div key={ep.name} className="flex items-center justify-between bg-raised px-2.5 py-1 rounded-control border border-line">
-                        <span className="text-fg truncate">{ep.name} ({ep.base_url})</span>
-                        <span className={ep.reachable ? 'text-success' : 'text-fg-subtle'}>
-                          {ep.reachable ? `ONLINE (${ep.models.length})` : 'offline'}
-                        </span>
+
+                  {Object.keys(localEndpoints).length > 0 ? (
+                    <div className="space-y-1.5">
+                      {Object.values(localEndpoints).map(ep => (
+                        <div key={ep.name} className="flex items-center justify-between bg-canvas px-3 py-2 rounded-control border border-line text-xs font-mono">
+                          <div className="min-w-0">
+                            <span className="text-fg font-semibold">{ep.name}</span>
+                            <span className="text-fg-subtle ml-2 truncate">{ep.base_url}</span>
+                          </div>
+                          <span className={`flex-shrink-0 ml-2 ${ep.reachable ? 'text-success-fg' : 'text-fg-subtle'}`}>
+                            {ep.reachable ? `Online (${ep.models.length})` : 'Offline'}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="text-xs text-fg-subtle bg-canvas border border-line-subtle rounded-control p-3">
+                      {probingLocal ? 'Checking local servers…' : 'No local endpoints detected yet. Start Ollama or add a custom server below.'}
+                    </div>
+                  )}
+
+                  <details className="rounded-panel border border-line bg-canvas">
+                    <summary className="px-3.5 py-2.5 text-xs font-medium text-fg-soft hover:text-fg cursor-pointer select-none">
+                      Add Custom Local Server
+                    </summary>
+                    <div className="px-3.5 pb-3.5 pt-2 border-t border-line-subtle space-y-2.5">
+                      <div className="grid grid-cols-4 gap-2">
+                        <input
+                          type="text"
+                          value={localNameInput}
+                          onChange={(e) => setLocalNameInput(e.target.value)}
+                          placeholder="vllm"
+                          className="bg-surface text-xs font-mono text-fg-soft px-2 py-1.5 rounded-control border border-line focus:outline-none focus:border-accent"
+                        />
+                        <input
+                          type="text"
+                          value={localUrlInput}
+                          onChange={(e) => setLocalUrlInput(e.target.value)}
+                          placeholder="http://127.0.0.1:8080/v1"
+                          className="col-span-2 bg-surface text-xs font-mono text-fg-soft px-2 py-1.5 rounded-control border border-line focus:outline-none focus:border-accent"
+                        />
+                        <select
+                          value={localKindInput}
+                          onChange={(e) => setLocalKindInput(e.target.value === 'ollama' ? 'ollama' : 'openai_compat')}
+                          className="bg-surface text-xs font-mono text-fg-soft px-2 py-1.5 rounded-control border border-line focus:outline-none focus:border-accent"
+                        >
+                          <option value="openai_compat">OpenAI API</option>
+                          <option value="ollama">Ollama</option>
+                        </select>
                       </div>
-                    ))}
-                  </div>
-                )}
-                <div className="grid grid-cols-4 gap-2">
-                  <input
-                    type="text"
-                    value={localNameInput}
-                    onChange={(e) => setLocalNameInput(e.target.value)}
-                    placeholder="name (e.g. vllm)"
-                    className="bg-raised text-[11px] font-mono text-fg-soft px-2 py-1 rounded-control border border-line focus:outline-none focus:border-accent"
-                  />
-                  <input
-                    type="text"
-                    value={localUrlInput}
-                    onChange={(e) => setLocalUrlInput(e.target.value)}
-                    placeholder="http://127.0.0.1:8080/v1"
-                    className="col-span-2 bg-raised text-[11px] font-mono text-fg-soft px-2 py-1 rounded-control border border-line focus:outline-none focus:border-accent"
-                  />
-                  <select
-                    value={localKindInput}
-                    onChange={(e) => setLocalKindInput(e.target.value === 'ollama' ? 'ollama' : 'openai_compat')}
-                    className="bg-raised text-[11px] font-mono text-fg-soft px-2 py-1 rounded-control border border-line focus:outline-none focus:border-accent"
-                  >
-                    <option value="openai_compat">OpenAI API</option>
-                    <option value="ollama">Ollama</option>
-                  </select>
-                </div>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    value={localModelInput}
-                    onChange={(e) => setLocalModelInput(e.target.value)}
-                    placeholder="Optional default model ID (auto-detected if empty)"
-                    className="flex-1 bg-raised text-[11px] font-mono text-fg-soft px-2.5 py-1 rounded-control border border-line focus:outline-none focus:border-accent"
-                  />
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      setLocalStatusMsg('Connecting...');
-                      try {
-                        const res = await fetch(`${API_BASE}/api/platform/local-endpoints`, {
-                          method: 'POST',
-                          headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify({
-                            name: localNameInput,
-                            kind: localKindInput,
-                            base_url: localUrlInput,
-                            default_model: localModelInput,
-                            activate: true,
-                          }),
-                        });
-                        const data = await res.json();
-                        if (res.ok) {
-                          setLocalStatusMsg(
-                            data.reachable
-                              ? `Connected (${(data.models || []).length} model(s))`
-                              : `Saved (${data.error || 'server offline'})`
-                          );
-                          const listRes = await fetch(`${API_BASE}/api/platform/local-endpoints`);
-                          if (listRes.ok) {
-                            setLocalEndpoints((await listRes.json()).local_endpoints || {});
-                          }
-                        } else {
-                          setLocalStatusMsg(data.detail || 'Error');
-                        }
-                      } catch {
-                        setLocalStatusMsg('Request failed');
-                      }
-                    }}
-                    className="text-xs font-mono bg-selected hover:bg-accent text-accent-fg hover:text-white px-3 py-1 rounded-control border border-accent/40 cursor-pointer"
-                  >
-                    Add & Use
-                  </button>
-                </div>
-                {localStatusMsg && (
-                  <div className="text-[11px] font-mono text-fg-muted">{localStatusMsg}</div>
-                )}
-              </div>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={localModelInput}
+                          onChange={(e) => setLocalModelInput(e.target.value)}
+                          placeholder="Default model ID (optional, auto-detected)"
+                          className="flex-1 bg-surface text-xs font-mono text-fg-soft px-2.5 py-1.5 rounded-control border border-line focus:outline-none focus:border-accent"
+                        />
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            setLocalStatusMsg('Connecting…');
+                            try {
+                              const res = await fetch(`${API_BASE}/api/platform/local-endpoints`, {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({
+                                  name: localNameInput,
+                                  kind: localKindInput,
+                                  base_url: localUrlInput,
+                                  default_model: localModelInput,
+                                  activate: true,
+                                }),
+                              });
+                              const data = await res.json();
+                              if (res.ok) {
+                                setLocalStatusMsg(
+                                  data.reachable
+                                    ? `Connected (${(data.models || []).length} model(s))`
+                                    : `Saved (${data.error || 'server offline'})`
+                                );
+                                await probeLocalEndpoints();
+                              } else {
+                                setLocalStatusMsg(data.detail || 'Error');
+                              }
+                            } catch {
+                              setLocalStatusMsg('Request failed');
+                            }
+                          }}
+                          className="text-xs font-medium bg-accent-strong hover:bg-accent-hover text-white px-3 py-1.5 rounded-control cursor-pointer"
+                        >
+                          Add &amp; Use
+                        </button>
+                      </div>
+                      {localStatusMsg && (
+                        <div className="text-xs font-mono text-fg-muted">{localStatusMsg}</div>
+                      )}
+                    </div>
+                  </details>
+                </>
+              ) : (
+                <>
+                  <p className="text-xs text-fg-muted">
+                    Saved securely to <code className="font-mono text-fg-soft">~/.archon/</code> and shared across CLI, Editor, and Architect.
+                  </p>
 
-              {/* FreeLLMAPI Multi-Provider Router */}
-              <div className="border border-accent/40 rounded-panel p-3 bg-canvas space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#34d399" strokeWidth="1.75"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
-                    <span className="text-sm font-mono font-bold text-fg">FreeLLMAPI</span>
-                    <span className="text-xs font-mono text-fg-subtle truncate">auto router across providers</span>
+                  {/* Provider Picker Pills */}
+                  <div className="flex flex-wrap gap-1.5">
+                    {CLOUD_PROVIDERS.map(p => {
+                      const configured = Boolean(apiKeys[p.id]?.configured);
+                      const active = selectedProvider === p.id;
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => setSelectedProvider(p.id)}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-control text-xs border cursor-pointer transition-colors ${
+                            active
+                              ? 'bg-selected border-accent/60 text-fg font-medium'
+                              : 'bg-canvas border-line text-fg-muted hover:text-fg-soft hover:border-line-strong'
+                          }`}
+                        >
+                          <span className={`w-1.5 h-1.5 rounded-full ${configured ? 'bg-success' : 'bg-fg-subtle/50'}`} />
+                          <span>{p.name}</span>
+                        </button>
+                      );
+                    })}
                   </div>
-                  <div className="flex items-center gap-2 flex-shrink-0">
-                    {apiKeyTestStatus.freellmapi?.status === 'ok' && (
-                      <span className="text-xs font-mono text-success bg-success/10 px-2 py-0.5 rounded-control max-w-[200px] truncate" title={apiKeyTestStatus.freellmapi.model || 'auto'}>
-                        Connected ({apiKeyTestStatus.freellmapi.latency}ms{apiKeyTestStatus.freellmapi.model ? ` · ${apiKeyTestStatus.freellmapi.model}` : ''})
-                      </span>
-                    )}
-                    {apiKeyTestStatus.freellmapi?.status === 'error' && (
-                      <span className="text-xs font-mono text-danger bg-danger/10 px-2 py-0.5 rounded-control max-w-[180px] truncate" title={apiKeyTestStatus.freellmapi.message}>{apiKeyTestStatus.freellmapi.message}</span>
-                    )}
-                    {apiKeys.freellmapi?.configured && !apiKeyTestStatus.freellmapi?.status && (
-                      <span className="text-xs font-mono text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-control">Active: {apiKeys.freellmapi.masked_key}</span>
-                    )}
-                  </div>
-                </div>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="password"
-                    value={apiKeyInputs.freellmapi || ''}
-                    onChange={(e) => setApiKeyInputs(prev => ({ ...prev, freellmapi: e.target.value }))}
-                    placeholder={apiKeys.freellmapi?.configured ? 'Key configured — enter new to replace' : 'freellmapi-...'}
-                    className="flex-1 bg-raised text-xs font-mono text-fg px-2.5 py-1.5 rounded-control border border-line focus:outline-none focus:border-accent placeholder-fg-subtle"
-                  />
-                  <button
-                    onClick={() => handleSaveApiKey('freellmapi')}
-                    disabled={!apiKeyInputs.freellmapi?.trim() && !apiKeys.freellmapi?.configured}
-                    className="text-xs font-mono bg-selected hover:bg-accent text-accent-fg hover:text-white disabled:opacity-40 px-3 py-1.5 rounded-control border border-accent/40 cursor-pointer transition-colors"
-                  >
-                    {apiKeySaveStatus.freellmapi || 'Save'}
-                  </button>
-                  <button
-                    onClick={() => handleTestApiKey('freellmapi')}
-                    disabled={apiKeyTestStatus.freellmapi?.status === 'testing' || (!apiKeys.freellmapi?.configured && !apiKeyInputs.freellmapi?.trim())}
-                    className="text-xs font-mono bg-raised hover:bg-selected text-fg-muted hover:text-fg disabled:opacity-40 px-2.5 py-1.5 rounded-control border border-line cursor-pointer transition-colors"
-                  >
-                    {apiKeyTestStatus.freellmapi?.status === 'testing' ? 'Testing...' : 'Test'}
-                  </button>
-                  {apiKeys.freellmapi?.configured && apiKeys.freellmapi?.source !== 'env' && (
-                    <button onClick={() => handleClearApiKey('freellmapi')} className="text-xs font-mono text-danger hover:bg-danger/10 px-2 py-1.5 rounded-control border border-danger/30 cursor-pointer transition-colors">Clear</button>
-                  )}
-                </div>
-                <div className="grid grid-cols-3 gap-2">
-                  <input
-                    type="text"
-                    value={apiKeyInputs.freellmapi_base_url ?? ''}
-                    onChange={(e) => setApiKeyInputs(prev => ({ ...prev, freellmapi_base_url: e.target.value }))}
-                    placeholder="http://host.docker.internal:31415/v1"
-                    title="FreeLLMAPI OpenAI-compatible Base URL"
-                    className="col-span-2 bg-raised text-[11px] font-mono text-fg-soft px-2.5 py-1 rounded-control border border-line focus:outline-none focus:border-accent placeholder-fg-subtle"
-                  />
-                  <input
-                    type="text"
-                    value={apiKeyInputs.freellmapi_model ?? ''}
-                    onChange={(e) => setApiKeyInputs(prev => ({ ...prev, freellmapi_model: e.target.value }))}
-                    placeholder="auto"
-                    title="Routing model (auto, auto:smart, auto:fast, or explicit model)"
-                    className="bg-raised text-[11px] font-mono text-fg-soft px-2.5 py-1 rounded-control border border-line focus:outline-none focus:border-accent placeholder-fg-subtle"
-                  />
-                </div>
-              </div>
 
-              {/* OpenAI */}
-              <div className="border border-line rounded-panel p-3 bg-canvas space-y-2">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="1.5"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 15v-4H7l5-8v4h4l-5 8z"/></svg>
-                    <span className="text-sm font-mono font-bold text-fg">OpenAI</span>
-                    <span className="text-xs font-mono text-fg-subtle">gpt-4.1 / o3 / o4-mini</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {apiKeyTestStatus.openai?.status === 'ok' && (
-                      <span className="text-xs font-mono text-success bg-success/10 px-2 py-0.5 rounded-control">Connected ({apiKeyTestStatus.openai.latency}ms)</span>
-                    )}
-                    {apiKeyTestStatus.openai?.status === 'error' && (
-                      <span className="text-xs font-mono text-danger bg-danger/10 px-2 py-0.5 rounded-control max-w-[180px] truncate" title={apiKeyTestStatus.openai.message}>{apiKeyTestStatus.openai.message}</span>
-                    )}
-                    {apiKeys.openai?.configured && !apiKeyTestStatus.openai?.status && (
-                      <span className="text-xs font-mono text-success bg-success/10 px-2 py-0.5 rounded-control">Active: {apiKeys.openai.masked_key}</span>
-                    )}
-                  </div>
-                </div>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="password"
-                    value={apiKeyInputs.openai || ''}
-                    onChange={(e) => setApiKeyInputs(prev => ({ ...prev, openai: e.target.value }))}
-                    placeholder={apiKeys.openai?.configured ? 'Key configured — enter new to replace' : 'sk-...'}
-                    className="flex-1 bg-raised text-xs font-mono text-fg px-2.5 py-1.5 rounded-control border border-line focus:outline-none focus:border-accent placeholder-fg-subtle"
-                  />
-                  <button onClick={() => handleSaveApiKey('openai')} className="text-xs font-mono bg-selected hover:bg-accent text-accent-fg hover:text-white px-3 py-1.5 rounded-control border border-accent/40 cursor-pointer transition-colors">
-                    {apiKeySaveStatus.openai || 'Save'}
-                  </button>
-                  <button 
-                    onClick={() => handleTestApiKey('openai')}
-                    disabled={apiKeyTestStatus.openai?.status === 'testing' || (!apiKeys.openai?.configured && !apiKeyInputs.openai?.trim())}
-                    className="text-xs font-mono bg-raised hover:bg-selected text-fg-muted hover:text-fg disabled:opacity-40 px-2.5 py-1.5 rounded-control border border-line cursor-pointer transition-colors"
-                  >
-                    {apiKeyTestStatus.openai?.status === 'testing' ? 'Testing...' : 'Test'}
-                  </button>
-                  {apiKeys.openai?.configured && (
-                    <button onClick={() => handleClearApiKey('openai')} className="text-xs font-mono text-danger hover:bg-danger/10 px-2 py-1.5 rounded-control border border-danger/30 cursor-pointer transition-colors">Clear</button>
-                  )}
-                </div>
-              </div>
+                  {/* Single Active Provider Editor Card */}
+                  <div className="border border-line rounded-panel p-4 bg-canvas space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <div className="text-sm font-semibold text-fg">{activeProviderMeta.name}</div>
+                        <div className="text-xs font-mono text-fg-subtle">{activeProviderMeta.models}</div>
+                      </div>
+                      <div className="flex items-center gap-2 flex-shrink-0">
+                        {activeTest?.status === 'ok' && (
+                          <span className="text-xs font-mono text-success bg-success/10 px-2 py-0.5 rounded-control">
+                            Connected ({activeTest.latency}ms)
+                          </span>
+                        )}
+                        {activeTest?.status === 'error' && (
+                          <span className="text-xs font-mono text-danger bg-danger/10 px-2 py-0.5 rounded-control">
+                            Failed
+                          </span>
+                        )}
+                        {activeKeyInfo?.configured && !activeTest?.status && (
+                          <span className="text-xs font-mono text-success-fg bg-success/10 px-2 py-0.5 rounded-control">
+                            Active: {activeKeyInfo.masked_key}
+                          </span>
+                        )}
+                      </div>
+                    </div>
 
-              {/* Anthropic */}
-              <div className="border border-line rounded-panel p-3 bg-canvas space-y-2">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" strokeWidth="1.5"><path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/></svg>
-                    <span className="text-sm font-mono font-bold text-fg">Anthropic</span>
-                    <span className="text-xs font-mono text-fg-subtle">claude-sonnet-4 / claude-haiku-4</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {apiKeyTestStatus.anthropic?.status === 'ok' && (
-                      <span className="text-xs font-mono text-success bg-success/10 px-2 py-0.5 rounded-control">Connected ({apiKeyTestStatus.anthropic.latency}ms)</span>
-                    )}
-                    {apiKeyTestStatus.anthropic?.status === 'error' && (
-                      <span className="text-xs font-mono text-danger bg-danger/10 px-2 py-0.5 rounded-control max-w-[180px] truncate" title={apiKeyTestStatus.anthropic.message}>{apiKeyTestStatus.anthropic.message}</span>
-                    )}
-                    {apiKeys.anthropic?.configured && !apiKeyTestStatus.anthropic?.status && (
-                      <span className="text-xs font-mono text-warning bg-warning/10 px-2 py-0.5 rounded-control">Active: {apiKeys.anthropic.masked_key}</span>
-                    )}
-                  </div>
-                </div>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="password"
-                    value={apiKeyInputs.anthropic || ''}
-                    onChange={(e) => setApiKeyInputs(prev => ({ ...prev, anthropic: e.target.value }))}
-                    placeholder={apiKeys.anthropic?.configured ? 'Key configured — enter new to replace' : 'sk-ant-...'}
-                    className="flex-1 bg-raised text-xs font-mono text-fg px-2.5 py-1.5 rounded-control border border-line focus:outline-none focus:border-accent placeholder-fg-subtle"
-                  />
-                  <button onClick={() => handleSaveApiKey('anthropic')} className="text-xs font-mono bg-selected hover:bg-accent text-accent-fg hover:text-white px-3 py-1.5 rounded-control border border-accent/40 cursor-pointer transition-colors">
-                    {apiKeySaveStatus.anthropic || 'Save'}
-                  </button>
-                  <button 
-                    onClick={() => handleTestApiKey('anthropic')}
-                    disabled={apiKeyTestStatus.anthropic?.status === 'testing' || (!apiKeys.anthropic?.configured && !apiKeyInputs.anthropic?.trim())}
-                    className="text-xs font-mono bg-raised hover:bg-selected text-fg-muted hover:text-fg disabled:opacity-40 px-2.5 py-1.5 rounded-control border border-line cursor-pointer transition-colors"
-                  >
-                    {apiKeyTestStatus.anthropic?.status === 'testing' ? 'Testing...' : 'Test'}
-                  </button>
-                  {apiKeys.anthropic?.configured && (
-                    <button onClick={() => handleClearApiKey('anthropic')} className="text-xs font-mono text-danger hover:bg-danger/10 px-2 py-1.5 rounded-control border border-danger/30 cursor-pointer transition-colors">Clear</button>
-                  )}
-                </div>
-              </div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="password"
+                        value={apiKeyInputs[selectedProvider] || ''}
+                        onChange={(e) => setApiKeyInputs(prev => ({ ...prev, [selectedProvider]: e.target.value }))}
+                        placeholder={activeKeyInfo?.configured ? 'Key configured — paste new key to replace' : activeProviderMeta.placeholder}
+                        className="flex-1 bg-surface text-xs font-mono text-fg px-3 py-2 rounded-control border border-line focus:outline-none focus:border-accent placeholder-fg-subtle"
+                      />
+                      <button
+                        onClick={() => handleSaveApiKey(selectedProvider)}
+                        disabled={!apiKeyInputs[selectedProvider]?.trim() && !activeKeyInfo?.configured}
+                        className="text-xs font-medium bg-accent-strong hover:bg-accent-hover text-white disabled:opacity-40 px-3 py-2 rounded-control cursor-pointer"
+                      >
+                        {apiKeySaveStatus[selectedProvider] || 'Save'}
+                      </button>
+                      <button
+                        onClick={() => handleTestApiKey(selectedProvider)}
+                        disabled={activeTest?.status === 'testing' || (!activeKeyInfo?.configured && !apiKeyInputs[selectedProvider]?.trim())}
+                        className="text-xs bg-raised hover:bg-selected text-fg-soft disabled:opacity-40 px-3 py-2 rounded-control border border-line cursor-pointer"
+                      >
+                        {activeTest?.status === 'testing' ? 'Testing…' : 'Test'}
+                      </button>
+                      {canClearSelected && (
+                        <button
+                          onClick={() => handleClearApiKey(selectedProvider)}
+                          className="text-xs text-danger-fg hover:bg-danger/10 px-2.5 py-2 rounded-control border border-danger/30 cursor-pointer"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
 
-              {/* Google Gemini */}
-              <div className="border border-line rounded-panel p-3 bg-canvas space-y-2">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#818cf8" strokeWidth="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-                    <span className="text-sm font-mono font-bold text-fg">Google Gemini</span>
-                    <span className="text-xs font-mono text-fg-subtle">gemini-2.5-pro / gemini-2.5-flash / gemini-2.5-flash-lite</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {apiKeyTestStatus.gemini?.status === 'ok' && (
-                      <span className="text-xs font-mono text-success bg-success/10 px-2 py-0.5 rounded-control">Connected ({apiKeyTestStatus.gemini.latency}ms)</span>
+                    {selectedProvider === 'freellmapi' && (
+                      <div className="grid grid-cols-3 gap-2 pt-1">
+                        <input
+                          type="text"
+                          value={apiKeyInputs.freellmapi_base_url ?? ''}
+                          onChange={(e) => setApiKeyInputs(prev => ({ ...prev, freellmapi_base_url: e.target.value }))}
+                          placeholder="http://host.docker.internal:31415/v1"
+                          title="FreeLLMAPI Base URL"
+                          className="col-span-2 bg-surface text-xs font-mono text-fg-soft px-2.5 py-1.5 rounded-control border border-line focus:outline-none focus:border-accent placeholder-fg-subtle"
+                        />
+                        <input
+                          type="text"
+                          value={apiKeyInputs.freellmapi_model ?? ''}
+                          onChange={(e) => setApiKeyInputs(prev => ({ ...prev, freellmapi_model: e.target.value }))}
+                          placeholder="auto"
+                          title="Routing model"
+                          className="bg-surface text-xs font-mono text-fg-soft px-2.5 py-1.5 rounded-control border border-line focus:outline-none focus:border-accent placeholder-fg-subtle"
+                        />
+                      </div>
                     )}
-                    {apiKeyTestStatus.gemini?.status === 'error' && (
-                      <span className="text-xs font-mono text-danger bg-danger/10 px-2 py-0.5 rounded-control" title={apiKeyTestStatus.gemini.message}>Failed</span>
-                    )}
-                    {apiKeys.gemini?.configured && !apiKeyTestStatus.gemini?.status && (
-                      <span className="text-xs font-mono text-[#818cf8] bg-[#818cf8]/10 px-2 py-0.5 rounded-control">Active: {apiKeys.gemini.masked_key}</span>
-                    )}
-                  </div>
-                </div>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="password"
-                    value={apiKeyInputs.gemini || ''}
-                    onChange={(e) => setApiKeyInputs(prev => ({ ...prev, gemini: e.target.value }))}
-                    placeholder={apiKeys.gemini?.configured ? 'Key configured — enter new to replace' : 'AIza... or AQ....'}
-                    className="flex-1 bg-raised text-xs font-mono text-fg px-2.5 py-1.5 rounded-control border border-line focus:outline-none focus:border-accent placeholder-fg-subtle"
-                  />
-                  <button onClick={() => handleSaveApiKey('gemini')} className="text-xs font-mono bg-selected hover:bg-accent text-accent-fg hover:text-white px-3 py-1.5 rounded-control border border-accent/40 cursor-pointer transition-colors">
-                    {apiKeySaveStatus.gemini || 'Save'}
-                  </button>
-                  <button 
-                    onClick={() => handleTestApiKey('gemini')}
-                    disabled={apiKeyTestStatus.gemini?.status === 'testing' || (!apiKeys.gemini?.configured && !apiKeyInputs.gemini?.trim())}
-                    className="text-xs font-mono bg-raised hover:bg-selected text-fg-muted hover:text-fg disabled:opacity-40 px-2.5 py-1.5 rounded-control border border-line cursor-pointer transition-colors"
-                  >
-                    {apiKeyTestStatus.gemini?.status === 'testing' ? 'Testing...' : 'Test'}
-                  </button>
-                  {apiKeys.gemini?.configured && (
-                    <button onClick={() => handleClearApiKey('gemini')} className="text-xs font-mono text-danger hover:bg-danger/10 px-2 py-1.5 rounded-control border border-danger/30 cursor-pointer transition-colors">Clear</button>
-                  )}
-                </div>
-                {apiKeyTestStatus.gemini?.status === 'error' && (
-                  <div className="text-xs font-mono text-danger break-words bg-danger/10 px-2.5 py-1.5 rounded-control border border-danger/20">
-                    {apiKeyTestStatus.gemini.message}
-                  </div>
-                )}
-              </div>
 
-              {/* Groq Cloud */}
-              <div className="border border-line rounded-panel p-3 bg-canvas space-y-2">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fb923c" strokeWidth="1.75"><circle cx="12" cy="12" r="9"/><path d="M12 8v4l3 3"/></svg>
-                    <span className="text-sm font-mono font-bold text-fg">Groq Cloud</span>
-                    <span className="text-xs font-mono text-fg-subtle">openai/gpt-oss-120b / openai/gpt-oss-20b / qwen/qwen3.8-27b</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {apiKeyTestStatus.groq?.status === 'ok' && (
-                      <span className="text-xs font-mono text-success bg-success/10 px-2 py-0.5 rounded-control">Connected ({apiKeyTestStatus.groq.latency}ms)</span>
-                    )}
-                    {apiKeyTestStatus.groq?.status === 'error' && (
-                      <span className="text-xs font-mono text-danger bg-danger/10 px-2 py-0.5 rounded-control" title={apiKeyTestStatus.groq.message}>Failed</span>
-                    )}
-                    {apiKeys.groq?.configured && !apiKeyTestStatus.groq?.status && (
-                      <span className="text-xs font-mono text-orange-400 bg-orange-500/10 px-2 py-0.5 rounded-control">Active: {apiKeys.groq.masked_key}</span>
+                    {activeTest?.status === 'error' && activeTest.message && (
+                      <div className="text-xs font-mono text-danger-fg break-words bg-danger/10 px-2.5 py-1.5 rounded-control border border-danger/20">
+                        {activeTest.message}
+                      </div>
                     )}
                   </div>
-                </div>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="password"
-                    value={apiKeyInputs.groq || ''}
-                    onChange={(e) => setApiKeyInputs(prev => ({ ...prev, groq: e.target.value }))}
-                    placeholder={apiKeys.groq?.configured ? 'Key configured — enter new to replace' : 'gsk_...'}
-                    className="flex-1 bg-raised text-xs font-mono text-fg px-2.5 py-1.5 rounded-control border border-line focus:outline-none focus:border-accent placeholder-fg-subtle"
-                  />
-                  <button onClick={() => handleSaveApiKey('groq')} className="text-xs font-mono bg-selected hover:bg-accent text-accent-fg hover:text-white px-3 py-1.5 rounded-control border border-accent/40 cursor-pointer transition-colors">
-                    {apiKeySaveStatus.groq || 'Save'}
-                  </button>
-                  <button
-                    onClick={() => handleTestApiKey('groq')}
-                    disabled={apiKeyTestStatus.groq?.status === 'testing' || (!apiKeys.groq?.configured && !apiKeyInputs.groq?.trim())}
-                    className="text-xs font-mono bg-raised hover:bg-selected text-fg-muted hover:text-fg disabled:opacity-40 px-2.5 py-1.5 rounded-control border border-line cursor-pointer transition-colors"
-                  >
-                    {apiKeyTestStatus.groq?.status === 'testing' ? 'Testing...' : 'Test'}
-                  </button>
-                  {apiKeys.groq?.configured && apiKeys.groq?.source !== 'env' && (
-                    <button onClick={() => handleClearApiKey('groq')} className="text-xs font-mono text-danger hover:bg-danger/10 px-2 py-1.5 rounded-control border border-danger/30 cursor-pointer transition-colors">Clear</button>
-                  )}
-                </div>
-                {apiKeyTestStatus.groq?.status === 'error' && (
-                  <div className="text-xs font-mono text-danger break-words bg-danger/10 px-2.5 py-1.5 rounded-control border border-danger/20">
-                    {apiKeyTestStatus.groq.message}
-                  </div>
-                )}
-              </div>
+                </>
+              )}
             </div>
           </div>
         </Dialog>
@@ -724,7 +720,7 @@ export function IdeDialogs() {
       {/* ── Quick Open (Ctrl+P) Search Modal ────────────────────── */}
       {showQuickOpen && (
         <Dialog onClose={() => setShowQuickOpen(false)} label="Quick open file" className="flex items-start justify-center pt-24 p-4" backdrop="backdrop:bg-black/70 backdrop:backdrop-blur-xs">
-          <div 
+          <div
             className="bg-surface border border-line rounded-dialog max-w-[620px] w-full shadow-raised overflow-hidden flex flex-col"
             onClick={(e) => e.stopPropagation()}
           >
@@ -739,9 +735,9 @@ export function IdeDialogs() {
                   setQuickOpenIndex(0);
                 }}
                 onKeyDown={(e) => {
-                  const filtered = allFiles.filter(f => 
-                    !quickOpenQuery.trim() || 
-                    f.path.toLowerCase().includes(quickOpenQuery.toLowerCase()) || 
+                  const filtered = allFiles.filter(f =>
+                    !quickOpenQuery.trim() ||
+                    f.path.toLowerCase().includes(quickOpenQuery.toLowerCase()) ||
                     f.name.toLowerCase().includes(quickOpenQuery.toLowerCase())
                   );
                   if (e.key === 'ArrowDown') {
@@ -763,19 +759,19 @@ export function IdeDialogs() {
                     setShowQuickOpen(false);
                   }
                 }}
-                placeholder="Type a file name or path across all drives (e.g. main.py, C:/projects/app/test.py)..."
+                placeholder="Type a file name or path (e.g. main.py)..."
                 className="w-full bg-transparent text-base font-mono text-fg focus:outline-none placeholder-fg-subtle"
               />
               <span className="text-xs font-mono text-fg-subtle bg-raised px-2 py-0.5 rounded-control border border-line">
-                ESC to close
+                ESC
               </span>
             </div>
 
             <div className="max-h-[340px] overflow-y-auto custom-scrollbar p-1.5 space-y-0.5">
               {(() => {
-                const filtered = allFiles.filter(f => 
-                  !quickOpenQuery.trim() || 
-                  f.path.toLowerCase().includes(quickOpenQuery.toLowerCase()) || 
+                const filtered = allFiles.filter(f =>
+                  !quickOpenQuery.trim() ||
+                  f.path.toLowerCase().includes(quickOpenQuery.toLowerCase()) ||
                   f.name.toLowerCase().includes(quickOpenQuery.toLowerCase())
                 );
                 if (filtered.length === 0) {
@@ -791,7 +787,7 @@ export function IdeDialogs() {
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-control bg-selected hover:bg-accent text-accent-fg hover:text-white border border-accent/40 transition-colors text-xs cursor-pointer"
                         >
                           <Icons.FileCode />
-                          <span>Open "{quickOpenQuery.trim()}" from disk</span>
+                          <span>Open &quot;{quickOpenQuery.trim()}&quot; from disk</span>
                         </button>
                       )}
                     </div>
@@ -808,8 +804,8 @@ export function IdeDialogs() {
                       }}
                       onMouseEnter={() => setQuickOpenIndex(idx)}
                       className={`flex items-center justify-between px-3 py-2 rounded-panel cursor-pointer font-mono text-sm transition-colors ${
-                        isSelected 
-                          ? 'bg-selected text-accent-fg border border-accent/30' 
+                        isSelected
+                          ? 'bg-selected text-accent-fg border border-accent/30'
                           : 'text-fg-muted hover:bg-raised hover:text-fg'
                       }`}
                     >
@@ -827,7 +823,6 @@ export function IdeDialogs() {
           </div>
         </Dialog>
       )}
-
     </>
   );
 }

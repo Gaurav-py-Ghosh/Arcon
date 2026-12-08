@@ -87,16 +87,23 @@ export function ServiceStatus({ appVersion }: { appVersion: string }) {
     pop.style.right = `${Math.max(8, window.innerWidth - button.right)}px`;
   };
 
+  const showWarningLabel = level === 'degraded' || level === 'down';
+
   return (
     <>
       <button
         ref={buttonRef}
         popoverTarget="service-status"
+        title={`Services: ${label}`}
         aria-label={`Service status: ${label}`}
-        className={`flex items-center gap-1.5 px-2.5 py-1 border rounded-control text-xs font-mono cursor-pointer ${BADGE[level]}`}
+        className={`flex items-center justify-center gap-1.5 border rounded-control text-xs font-mono cursor-pointer transition-colors ${
+          showWarningLabel
+            ? `px-2.5 py-1 ${BADGE[level]}`
+            : 'w-7 h-7 bg-surface border-line hover:border-line-strong text-fg-muted'
+        }`}
       >
-        <span className={`w-1.5 h-1.5 rounded-full ${DOT[level]} ${level === 'ok' ? 'animate-pulse' : ''}`} />
-        <span className="sr-only sm:not-sr-only">{label}</span>
+        <span className={`w-2 h-2 rounded-full ${DOT[level]}`} />
+        {showWarningLabel && <span className="sr-only sm:not-sr-only">{label}</span>}
       </button>
       <div
         ref={popoverRef}

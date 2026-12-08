@@ -1,5 +1,5 @@
 "use client";
-import React, { useCallback, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Icons, Glyph } from '../../components/ui/Icons';
 import { FileTree, InlineNameInput, type InlineNameEdit, type TreeNode, type TreeProblemFlag } from './FileTree';
 import { useIde } from './IdeContext';
@@ -84,7 +84,6 @@ export function Sidebar() {
     setShowIndexDrawer,
     setShowKnowledgeGraph,
     setShowOpenProjectModal,
-    setShowQuickOpen,
     workspaceTree,
     violationMarkers,
     pendingHealPatches,
@@ -169,6 +168,26 @@ export function Sidebar() {
     setInlineCreateName('');
   };
   const panel = usePanelSize('ide.sidebar', { initial: 260, min: 180, max: 560 });
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onDocClick);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [menuOpen]);
 
   return (
     <>
@@ -235,99 +254,143 @@ export function Sidebar() {
 
       {/* ── 2. Sidebar (Explorer / Search, resizable) ──────────────── */}
       <div style={{ width: panel.size }} className="bg-surface border-r border-line-subtle flex flex-col flex-shrink-0 overflow-hidden select-none">
-        {/* Project Title Bar & Explorer Actions Toolbar */}
+        {/* Project Title Bar & Clean Explorer Toolbar */}
         <div className="px-3 py-2 border-b border-line-subtle flex justify-between items-center bg-canvas">
-          <div className="flex items-center gap-1.5 truncate">
-            <span className="text-xs font-mono font-bold tracking-wider text-fg uppercase truncate max-w-[105px]" title={currentProjectPath}>
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="text-xs font-mono font-bold tracking-wider text-fg uppercase truncate" title={currentProjectPath}>
               {currentProjectName || 'No folder open'}
             </span>
           </div>
-          
-          {/* VS Code Style Action Icons */}
-          <div className="flex items-center gap-0.5">
+
+          <div className="flex items-center gap-0.5 flex-shrink-0">
             <button
               onClick={() => startCreate('', false)}
-              title="New File..." aria-label="New File..."
+              title="New File" aria-label="New File"
               className="text-fg-subtle hover:text-accent-fg p-1 rounded-control hover:bg-overlay cursor-pointer"
             >
               <Icons.FilePlus />
             </button>
             <button
               onClick={() => startCreate('', true)}
-              title="New Folder..." aria-label="New Folder..."
+              title="New Folder" aria-label="New Folder"
               className="text-fg-subtle hover:text-accent-fg p-1 rounded-control hover:bg-overlay cursor-pointer"
             >
               <Icons.FolderPlus />
             </button>
-            <button
-              onClick={() => fetchProjectsAndTree()}
-              title="Refresh Explorer" aria-label="Refresh Explorer"
-              className="text-fg-subtle hover:text-fg-soft p-1 rounded-control hover:bg-overlay cursor-pointer"
-            >
-              <Icons.Refresh />
-            </button>
-            <button
-              onClick={() => {
-                setProjectPathInput(currentProjectPath);
-                setShowOpenProjectModal(true);
-              }}
-              title="Open Folder / Switch Workspace..." aria-label="Open Folder / Switch Workspace..."
-              className="text-fg-subtle hover:text-accent-fg p-1 rounded-control hover:bg-overlay cursor-pointer ml-0.5"
-            >
-              <Icons.FolderClosed />
-            </button>
-            <button
-              onClick={() => {
-                setProjectPathInput(currentProjectPath);
-                setShowOpenProjectModal(true);
-              }}
-              title="Initialize / Scaffold App (archon init)" aria-label="Initialize / Scaffold App (archon init)"
-              className="text-emerald-400 hover:text-emerald-300 p-1 rounded-control hover:bg-overlay cursor-pointer"
-            >
-              <Icons.Sparkles />
-            </button>
-            <button
-              onClick={() => setShowGitHubModal(true)}
-              title="Open Remote GitHub Repository (Clone-Free)" aria-label="Open Remote GitHub Repository (Clone-Free)"
-              className="text-fg-subtle hover:text-white p-1 rounded-control hover:bg-overlay cursor-pointer"
-            >
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor">
-                <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
-              </svg>
-            </button>
-            <button
-              onClick={() => setShowIndexDrawer(true)}
-              title="Index Codebase with SCIP & Knowledge Graph" aria-label="Index Codebase with SCIP & Knowledge Graph"
-              className="text-cyan-400 hover:text-cyan-300 p-1 rounded-control hover:bg-overlay cursor-pointer"
-            >
-              <Glyph name="zap" />
-            </button>
-            <button
-              onClick={() => setShowKnowledgeGraph(true)}
-              title="View Codebase Knowledge Graph" aria-label="View Codebase Knowledge Graph"
-              className="text-slate-400 hover:text-cyan-400 p-1 rounded-control hover:bg-overlay cursor-pointer"
-            >
-              <Glyph name="globe" />
-            </button>
+
+            <div className="relative" ref={menuRef}>
+              <button
+                type="button"
+                onClick={() => setMenuOpen(o => !o)}
+                title="Workspace actions"
+                aria-label="Workspace actions"
+                aria-expanded={menuOpen}
+                className="text-fg-subtle hover:text-fg p-1 rounded-control hover:bg-overlay cursor-pointer"
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <circle cx="5" cy="12" r="2" />
+                  <circle cx="12" cy="12" r="2" />
+                  <circle cx="19" cy="12" r="2" />
+                </svg>
+              </button>
+
+              {menuOpen && (
+                <div
+                  role="menu"
+                  className="absolute right-0 top-full mt-1 w-52 rounded-panel border border-line-strong bg-surface shadow-raised py-1 z-40 text-xs"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setProjectPathInput(currentProjectPath);
+                      window.dispatchEvent(new CustomEvent('archon:workspace-modal-tab', { detail: { tab: 'open' } }));
+                      setShowOpenProjectModal(true);
+                    }}
+                    className="w-full px-3 py-1.5 text-left text-fg-soft hover:bg-raised hover:text-fg flex items-center gap-2 cursor-pointer"
+                  >
+                    <Icons.FolderClosed />
+                    <span>Open Folder…</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setProjectPathInput(currentProjectPath);
+                      window.dispatchEvent(new CustomEvent('archon:workspace-modal-tab', { detail: { tab: 'scaffold' } }));
+                      setShowOpenProjectModal(true);
+                    }}
+                    className="w-full px-3 py-1.5 text-left text-emerald-400 hover:bg-raised flex items-center gap-2 cursor-pointer"
+                  >
+                    <Icons.Sparkles />
+                    <span>New App / Scaffold…</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setShowGitHubModal(true);
+                    }}
+                    className="w-full px-3 py-1.5 text-left text-fg-soft hover:bg-raised hover:text-fg flex items-center gap-2 cursor-pointer"
+                  >
+                    <Icons.GitHub />
+                    <span>Open from GitHub…</span>
+                  </button>
+                  <div className="my-1 border-t border-line-subtle" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      fetchProjectsAndTree();
+                    }}
+                    className="w-full px-3 py-1.5 text-left text-fg-soft hover:bg-raised hover:text-fg flex items-center gap-2 cursor-pointer"
+                  >
+                    <Icons.Refresh />
+                    <span>Refresh Files</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setShowIndexDrawer(true);
+                    }}
+                    className="w-full px-3 py-1.5 text-left text-fg-soft hover:bg-raised hover:text-fg flex items-center gap-2 cursor-pointer"
+                  >
+                    <Glyph name="zap" />
+                    <span>Index Codebase (SCIP)</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setShowKnowledgeGraph(true);
+                    }}
+                    className="w-full px-3 py-1.5 text-left text-fg-soft hover:bg-raised hover:text-fg flex items-center gap-2 cursor-pointer"
+                  >
+                    <Glyph name="globe" />
+                    <span>Knowledge Graph</span>
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </div>
 
-        {/* Quick Filter Input & Quick Open Ctrl+P Trigger */}
-        <div className="p-2 border-b border-line-subtle/60 flex items-center gap-1.5">
+        {/* Quick Filter Input */}
+        <div className="p-2 border-b border-line-subtle/60">
           <input
             type="text"
             value={filterQuery}
             onChange={(e) => setFilterQuery(e.target.value)}
-            placeholder="Filter files..."
-            className="flex-1 bg-canvas border border-line rounded-control px-2.5 py-1 text-xs font-mono text-fg-soft focus:outline-none focus:border-accent/50 placeholder-fg-subtle"
+            placeholder="Filter files… (Ctrl+P)"
+            className="w-full bg-canvas border border-line rounded-control px-2.5 py-1 text-xs font-mono text-fg-soft focus:outline-none focus:border-accent/50 placeholder-fg-subtle"
           />
-          <button
-            onClick={() => setShowQuickOpen(true)}
-            title="Quick Open File (Ctrl+P)"
-            className="bg-raised hover:bg-overlay text-fg-subtle hover:text-accent-fg px-1.5 py-1 rounded-control text-xs font-mono border border-line cursor-pointer flex-shrink-0"
-          >
-            Ctrl+P
-          </button>
         </div>
 
         {/* Inline Creation Prompt at Root */}

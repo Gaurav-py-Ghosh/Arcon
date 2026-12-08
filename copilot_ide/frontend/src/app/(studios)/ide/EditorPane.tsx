@@ -1,8 +1,7 @@
 "use client";
 import React from 'react';
-import { Icons, Glyph } from '../../components/ui/Icons';
+import { Icons } from '../../components/ui/Icons';
 import { getFileIcon } from './FileTree';
-import { ARCHON_ASCII_ART } from './editorText';
 import { CodeEditor } from './CodeEditor';
 import { EditReview } from './EditReview';
 import { useIde } from './IdeContext';
@@ -28,7 +27,6 @@ export function EditorPane() {
     handleSaveFile,
     isDirty,
     isGitHubWorkspace,
-    knowledgeGraphData,
     lastAppliedNotice,
     openTabs,
     pendingEdit,
@@ -47,8 +45,6 @@ export function EditorPane() {
     setLastAppliedNotice,
     setProjectPathInput,
     setShowGitHubModal,
-    setShowIndexDrawer,
-    setShowKnowledgeGraph,
     setShowOpenProjectModal,
     violationMarkers,
   } = useIde();
@@ -128,7 +124,7 @@ export function EditorPane() {
                 </React.Fragment>
               ))}
             </div>
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2.5 flex-shrink-0">
               {saveStatus && (
                 <span className="text-xs text-success font-mono font-medium">
                   {saveStatus}
@@ -139,25 +135,6 @@ export function EditorPane() {
                   ● Unsaved
                 </span>
               )}
-              <button
-                onClick={() => setShowIndexDrawer(true)}
-                title="Index Codebase with SCIP & Knowledge Graph"
-                className="bg-cyan-950/40 hover:bg-cyan-900/60 text-cyan-300 px-2.5 py-1 rounded-control text-xs font-mono transition-colors border border-cyan-800/40 cursor-pointer flex items-center gap-1.5"
-              >
-                <span><Glyph name="zap" /> Index Codebase</span>
-              </button>
-              <button
-                onClick={() => setShowKnowledgeGraph(true)}
-                title="Open Knowledge Graph Visualizer"
-                className="bg-raised hover:bg-overlay text-slate-300 px-2.5 py-1 rounded-control text-xs font-mono transition-colors border border-line-strong cursor-pointer flex items-center gap-1.5"
-              >
-                <span><Glyph name="globe" /> Graph</span>
-                {knowledgeGraphData?.nodes?.length ? (
-                  <span className="text-xs px-1.5 py-0.2 rounded-control bg-cyan-950 text-cyan-300 border border-cyan-800 font-bold">
-                    {knowledgeGraphData.nodes.length}
-                  </span>
-                ) : null}
-              </button>
               <button
                 onClick={handleSaveFile}
                 title="Save (Ctrl+S)"
@@ -273,41 +250,70 @@ export function EditorPane() {
           </div>
         ) : (
           <div className="flex-1 flex flex-col items-center justify-center text-center p-6 bg-canvas select-none overflow-y-auto custom-scrollbar">
-            {/* Pure Clean ASCII Art Display */}
-            <div className="mb-4 flex justify-center items-center">
-              <pre className="text-[8.5px] sm:text-[9.5px] md:text-[10px] font-mono font-bold leading-[11px] sm:leading-[12px] text-info/85 hover:text-info transition-colors select-none">
-                {ARCHON_ASCII_ART}
-              </pre>
-            </div>
+            <div className="w-full max-w-md rounded-dialog border border-line bg-surface p-6 space-y-5 text-left">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-panel bg-raised border border-line flex items-center justify-center p-1.5 flex-shrink-0">
+                    <img src="/aionlabs.svg" alt="Archon" className="w-full h-full object-contain" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-base font-semibold text-fg truncate">{currentProjectName}</h3>
+                      {gitBranch && (
+                        <span className="text-[11px] font-mono text-accent-fg px-1.5 py-0.5 bg-accent/10 rounded-control border border-accent/20 flex-shrink-0">
+                          ⎇ {gitBranch}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs font-mono text-fg-subtle truncate" title={currentProjectPath}>
+                      {currentProjectPath}
+                    </p>
+                  </div>
+                </div>
+              </div>
 
-            <div className="flex items-center gap-2 mb-1">
-              <h3 className="text-lg font-mono font-bold text-fg">
-                {currentProjectName} Workspace
-              </h3>
-              <span className="text-xs font-mono text-accent-fg px-1.5 py-0.2 bg-accent/10 rounded-control border border-accent/20">
-                ⎇ {gitBranch}
-              </span>
-            </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button
+                  onClick={() => {
+                    window.dispatchEvent(new CustomEvent('archon:workspace-modal-tab', { detail: { tab: 'scaffold' } }));
+                    setShowOpenProjectModal(true);
+                  }}
+                  className="bg-accent-strong hover:bg-accent-hover text-white px-3.5 py-2 rounded-control text-xs font-medium transition-colors cursor-pointer flex items-center justify-center gap-1.5"
+                >
+                  <Icons.Sparkles />
+                  <span>New App / Scaffold</span>
+                </button>
+                <button
+                  onClick={() => {
+                    window.dispatchEvent(new CustomEvent('archon:workspace-modal-tab', { detail: { tab: 'open' } }));
+                    setShowOpenProjectModal(true);
+                  }}
+                  className="bg-raised hover:bg-overlay text-fg-soft border border-line px-3.5 py-2 rounded-control text-xs font-medium transition-colors cursor-pointer flex items-center justify-center gap-1.5"
+                >
+                  <Icons.FolderClosed />
+                  <span>Switch Workspace</span>
+                </button>
+                <button
+                  onClick={() => setShowGitHubModal(true)}
+                  className="bg-canvas hover:bg-raised text-fg-muted hover:text-fg border border-line px-3.5 py-2 rounded-control text-xs transition-colors cursor-pointer flex items-center justify-center gap-1.5"
+                >
+                  <Icons.GitHub />
+                  <span>Open from GitHub</span>
+                </button>
+                <button
+                  onClick={() => handleOpenFile('README.md')}
+                  className="bg-canvas hover:bg-raised text-fg-muted hover:text-fg border border-line px-3.5 py-2 rounded-control text-xs transition-colors cursor-pointer flex items-center justify-center gap-1.5"
+                >
+                  <Icons.FileCode />
+                  <span>Open README.md</span>
+                </button>
+              </div>
 
-            <p className="text-sm font-mono text-fg-subtle max-w-[420px] leading-relaxed mb-5 truncate" title={currentProjectPath}>
-              Path: <span className="text-fg-muted">{currentProjectPath}</span>
-            </p>
-
-            <div className="flex items-center gap-3">
-              <button
-                onClick={() => setShowOpenProjectModal(true)}
-                className="bg-accent-strong hover:bg-accent-hover text-white px-4 py-2 rounded-control text-sm font-mono transition-all cursor-pointer font-semibold flex items-center gap-2"
-              >
-                <Icons.FolderPlus />
-                <span>Open or Create Project...</span>
-              </button>
-              <button
-                onClick={() => handleOpenFile('README.md')}
-                className="bg-raised hover:bg-overlay text-fg-soft border border-line hover:border-accent/30 px-4 py-2 rounded-control text-sm font-mono transition-all cursor-pointer flex items-center gap-2"
-              >
-                <Icons.FileCode />
-                <span>Open README.md</span>
-              </button>
+              <div className="pt-2 border-t border-line-subtle flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-fg-subtle">
+                <span>Ctrl+P Quick Open</span>
+                <span>Ctrl+` Terminal</span>
+                <span>Ctrl+K Commands</span>
+              </div>
             </div>
           </div>
         )}

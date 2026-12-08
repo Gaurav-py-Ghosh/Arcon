@@ -6,7 +6,7 @@
  * Keep ids stable once shipped. Studios attach the code that runs each one.
  */
 
-export type StudioRoute = '/ask' | '/ide' | '/evaluation' | '/architect' | '/conformance';
+export type StudioRoute = '/ask' | '/ide' | '/evaluation' | '/architect' | '/conformance' | '/discord';
 
 export interface CommandArg {
   name: string;
@@ -32,6 +32,7 @@ export const COMMANDS: CommandSpec[] = [
   { id: 'studio.evaluation', title: 'Go to Evaluation', group: 'Go to', keywords: ['benchmark', 'metrics', 'dashboard'] },
   { id: 'studio.architect', title: 'Go to Architect', group: 'Go to', keywords: ['arcgen', 'srs', 'design'] },
   { id: 'studio.conformance', title: 'Go to Conformance', group: 'Go to', keywords: ['audit', 'layers', 'violations'] },
+  { id: 'studio.discord', title: 'Go to Discord', group: 'Go to', keywords: ['bot', 'invite', 'channel', 'webhook'] },
 
   { id: 'workspace.openFolder', title: 'Open folder…', group: 'Workspace', route: '/ide', keywords: ['project', 'workspace', 'switch'] },
   { id: 'workspace.openGitHub', title: 'Open from GitHub…', group: 'Workspace', route: '/ide', keywords: ['repo', 'clone', 'remote'] },
@@ -55,7 +56,7 @@ export const COMMANDS: CommandSpec[] = [
 
   { id: 'model.select', title: 'Select model…', group: 'Settings', keywords: ['llm', 'ollama', 'gpt', 'gemini'], args: [{ name: 'model', kind: 'choice', title: 'Model' }] },
   { id: 'settings.apiKeys', title: 'Configure API keys…', group: 'Settings', route: '/ide', keywords: ['openai', 'anthropic', 'gemini', 'cloud'] },
-  { id: 'settings.discord', title: 'Connect Discord bot & channel…', group: 'Settings', keywords: ['invite', 'webhook', 'slash', 'channel', 'ci'] },
+  { id: 'settings.discord', title: 'Connect Discord bot & channel…', group: 'Settings', route: '/discord', keywords: ['invite', 'webhook', 'slash', 'channel', 'ci'] },
 ];
 
 export const commandById = (id: string) => COMMANDS.find(c => c.id === id);

@@ -187,6 +187,13 @@ export function ArcGenStudio({ apiBase, onOpenInIDE, initialView, syncUrl = fals
 
   // Notification / Copy state
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [showEvalTabs, setShowEvalTabs] = useState(false);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      setShowEvalTabs(window.location.search.includes('eval=1'));
+    }
+  }, []);
   // Presets load from the ArcGen service; null = still loading
   const [presetsState, setPresetsState] = useState<'loading' | 'ready' | 'error'>('loading');
   const srsFileRef = React.useRef<HTMLInputElement>(null);
@@ -659,25 +666,17 @@ export function ArcGenStudio({ apiBase, onOpenInIDE, initialView, syncUrl = fals
       />
 
       {/* ── TOP HEADER BANNER ────────────────────────────────────────── */}
-      <div className="border-b border-line-strong bg-surface px-6 py-3.5 flex flex-wrap items-center justify-between gap-4">
+      <div className="border-b border-line-strong bg-surface px-6 py-3 flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-panel bg-gradient-to-br from-info-strong to-accent-strong flex items-center justify-center border border-info/30">
-            <svg className="w-5 h-5 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <div className="w-8 h-8 rounded-panel bg-gradient-to-br from-info-strong to-accent-strong flex items-center justify-center border border-info/30">
+            <svg className="w-4 h-4 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" />
             </svg>
           </div>
           <div>
-            <div className="flex items-center gap-2.5">
-              <h1 className="text-base font-bold text-fg-strong tracking-tight">ArcGen Studio</h1>
-              <span className="px-2 py-0.5 rounded-full text-xs font-mono font-semibold bg-info/15 text-info border border-info/30">
-                Stage 1 • Architecture Synthesis
-              </span>
-              <span className="px-2 py-0.5 rounded-full text-xs font-mono font-semibold bg-success/15 text-success border border-success/30">
-                20 Curated Patterns
-              </span>
-            </div>
-            <p className="text-xs text-fg-subtle">
-              Interactive ASR Elicitation • Stopping Criteria • Relational Graph Generation (Edge F1 &gt; 0.40) • ATAM Decision Tradeoffs
+            <h1 className="text-base font-semibold text-fg-strong tracking-tight">Architect Studio</h1>
+            <p className="text-xs text-fg-muted">
+              Design system architecture, tradeoffs, and conformance rules from requirements.
             </p>
           </div>
         </div>
@@ -686,55 +685,57 @@ export function ArcGenStudio({ apiBase, onOpenInIDE, initialView, syncUrl = fals
         <div className="flex items-center bg-raised border border-line-strong rounded-panel p-1 gap-1">
           <button
             onClick={() => setStudioMode('elicitation')}
-            className={`px-3 py-1.5 rounded-control text-xs font-medium transition-all ${
+            className={`px-3 py-1.5 rounded-control text-xs font-medium transition-all cursor-pointer ${
               studioMode === 'elicitation'
-                ? 'bg-selected text-info font-semibold border border-info/30 '
+                ? 'bg-selected text-info font-semibold border border-info/30'
                 : 'text-fg-muted hover:text-fg-strong'
             }`}
           >
-            Interactive ASR Elicitation
+            Guided Design
           </button>
           <button
             onClick={() => setStudioMode('direct_srs')}
-            className={`px-3 py-1.5 rounded-control text-xs font-medium transition-all ${
+            className={`px-3 py-1.5 rounded-control text-xs font-medium transition-all cursor-pointer ${
               studioMode === 'direct_srs'
-                ? 'bg-selected text-info font-semibold border border-info/30 '
+                ? 'bg-selected text-info font-semibold border border-info/30'
                 : 'text-fg-muted hover:text-fg-strong'
             }`}
           >
-            Direct SRS Document
+            From Spec
           </button>
           <button
             onClick={() => setStudioMode('patterns_catalog')}
-            className={`px-3 py-1.5 rounded-control text-xs font-medium transition-all ${
+            className={`px-3 py-1.5 rounded-control text-xs font-medium transition-all cursor-pointer ${
               studioMode === 'patterns_catalog'
-                ? 'bg-selected text-info font-semibold border border-info/30 '
+                ? 'bg-selected text-info font-semibold border border-info/30'
                 : 'text-fg-muted hover:text-fg-strong'
             }`}
           >
-            Pattern Knowledge Base ({patterns.length})
+            Patterns ({patterns.length})
           </button>
-          <button
-            onClick={() => setStudioMode('qualitative_analysis')}
-            className={`px-3 py-1.5 rounded-control text-xs font-medium transition-all ${
-              studioMode === 'qualitative_analysis'
-                ? 'bg-selected text-info font-semibold border border-info/30 '
-                : 'text-fg-muted hover:text-fg-strong'
-            }`}
-          >
-            Qualitative Analysis
-          </button>
+          {(showEvalTabs || studioMode === 'qualitative_analysis') && (
+            <button
+              onClick={() => setStudioMode('qualitative_analysis')}
+              className={`px-3 py-1.5 rounded-control text-xs font-medium transition-all cursor-pointer ${
+                studioMode === 'qualitative_analysis'
+                  ? 'bg-selected text-info font-semibold border border-info/30'
+                  : 'text-fg-muted hover:text-fg-strong'
+              }`}
+            >
+              Qualitative Analysis
+            </button>
+          )}
         </div>
 
-        {/* ⚙ LLM Settings button */}
+        {/* ⚙ Models button */}
         <button
           type="button"
           onClick={() => setLlmModalOpen(true)}
-          title="LLM Settings — switch between local Ollama and cloud API"
+          title="Models & API settings"
           className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-control border border-line-strong text-xs text-fg-soft hover:text-fg-strong hover:border-info/40 cursor-pointer transition-colors"
         >
           <span className="text-sm">⚙</span>
-          <span className="hidden sm:inline font-mono">LLM</span>
+          <span className="hidden sm:inline font-mono">Models</span>
         </button>
       </div>
 

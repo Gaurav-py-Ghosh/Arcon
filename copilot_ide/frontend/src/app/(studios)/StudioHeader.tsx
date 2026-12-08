@@ -2,14 +2,13 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Link, { useLinkStatus } from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { RouteDial } from '../components/ui/RouteDial';
 import { Icons } from '../components/ui/Icons';
 import { ServiceStatus } from './ServiceStatus';
 import { usePaletteShortcut } from './CommandPalette';
 import { useCommand, useOpenCommandPalette } from '../components/workspace/commandsContext';
 import { useRunner } from '../components/workspace/useRunner';
-import { DiscordSetupModal } from '../components/workspace/DiscordSetupModal';
 import { API_BASE } from '@/lib/api';
 
 const APP_VERSION = 'v1.0';
@@ -39,14 +38,14 @@ function NavPending({ label }: { label: string }) {
 /* ── Top Universal Header & Studio Nav ─────────────────────── */
 export function StudioHeader() {
   const pathname = usePathname();
+  const router = useRouter();
   const openPalette = useOpenCommandPalette();
   const shortcut = usePaletteShortcut();
   const runner = useRunner();
   const [evalParam, setEvalParam] = useState(false);
-  const [discordOpen, setDiscordOpen] = useState(false);
   const [discordConnected, setDiscordConnected] = useState(false);
 
-  useCommand('settings.discord', { run: () => setDiscordOpen(true) });
+  useCommand('settings.discord', { run: () => router.push('/discord') });
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -61,6 +60,15 @@ export function StudioHeader() {
         if (d) setDiscordConnected(Boolean(d.bot_configured || d.webhook_configured));
       })
       .catch(() => {});
+
+    const onDiscordStatus = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ connected?: boolean }>).detail;
+      if (typeof detail?.connected === 'boolean') {
+        setDiscordConnected(detail.connected);
+      }
+    };
+    window.addEventListener('archon:discord-status', onDiscordStatus);
+    return () => window.removeEventListener('archon:discord-status', onDiscordStatus);
   }, []);
 
   const showEvalStudios =
@@ -107,33 +115,32 @@ export function StudioHeader() {
           })}
         </nav>
 
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setDiscordOpen(true)}
-            title="Connect Discord bot or channel webhook"
-            aria-label="Connect Discord bot or channel webhook"
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded-control border border-line bg-surface text-xs font-mono text-fg-muted hover:text-fg-soft hover:border-line-strong cursor-pointer"
+        <div className="flex items-center gap-1.5">
+          <Link
+            href="/discord"
+            aria-current={pathname === '/discord' || pathname.startsWith('/discord/') ? 'page' : undefined}
+            title={discordConnected ? 'Discord connected — open Discord portal' : 'Connect Discord bot or channel webhook'}
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-control border text-xs font-medium transition-colors ${
+              pathname === '/discord' || pathname.startsWith('/discord/')
+                ? 'bg-selected border-[#5865F2]/60 text-fg'
+                : 'bg-surface border-line text-fg-muted hover:text-fg-soft hover:border-line-strong'
+            }`}
           >
             <span className={`w-2 h-2 rounded-full ${discordConnected ? 'bg-success' : 'bg-[#5865F2]'}`} />
             <span className="hidden sm:inline">Discord</span>
-          </button>
+            <NavPending label="Discord" />
+          </Link>
           <button
             onClick={openPalette}
+            title={`Command palette (${shortcut})`}
             aria-label={`Command palette (${shortcut})`}
-            className="hidden sm:flex items-center gap-2 px-2.5 py-1 rounded-control border border-line bg-surface text-xs text-fg-muted hover:text-fg-soft hover:border-line-strong cursor-pointer"
+            className="hidden sm:flex items-center gap-1.5 px-2 py-1 rounded-control border border-line bg-surface text-xs text-fg-muted hover:text-fg-soft hover:border-line-strong cursor-pointer"
           >
-            <span>Commands</span>
-            <kbd className="font-mono text-fg-subtle">{shortcut}</kbd>
+            <kbd className="font-mono text-fg-soft">{shortcut}</kbd>
           </button>
           <ServiceStatus appVersion={APP_VERSION} />
         </div>
       </div>
-      <DiscordSetupModal
-        isOpen={discordOpen}
-        onClose={() => setDiscordOpen(false)}
-        onStatusChange={setDiscordConnected}
-      />
     </header>
   );
 }
