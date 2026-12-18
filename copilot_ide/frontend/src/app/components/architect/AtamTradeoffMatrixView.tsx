@@ -375,7 +375,7 @@ export function AtamTradeoffMatrixView({
     <div className="flex-1 flex flex-col bg-surface rounded-panel border border-line-strong overflow-hidden text-xs">
       
       {/* ── HEADER HERO: EXECUTIVE DECISION SUMMARY ────────────────── */}
-      <div className="p-4 bg-gradient-to-r from-raised via-overlay to-raised border-b border-line-strong">
+      <div className="p-4 bg-surface border-b border-line-strong">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div>
             <div className="flex items-center gap-2 mb-1">

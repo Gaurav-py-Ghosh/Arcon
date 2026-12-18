@@ -14,14 +14,14 @@ import { API_BASE } from '@/lib/api';
 const APP_VERSION = 'v1.0';
 
 const CORE_STUDIOS = [
-  { href: '/ide', label: 'Editor', Icon: Icons.ArchonAI, activeClass: 'bg-selected text-accent-fg border border-accent/30 shadow-md' },
-  { href: '/architect', label: 'Architect', Icon: Icons.Architecture, activeClass: 'bg-selected text-ai border border-[#8b5cf6]/40 shadow-md' },
-  { href: '/conformance', label: 'Conformance', Icon: Icons.Conformance, activeClass: 'bg-[#1b1b1a] text-[#e8ff00] border border-[#e8ff00]/50 shadow-md' },
+  { href: '/ide', label: 'Editor' },
+  { href: '/architect', label: 'Architect' },
+  { href: '/conformance', label: 'Conformance' },
 ];
 
 const EVAL_STUDIOS = [
-  { href: '/ask', label: 'Ask', Icon: Icons.Bolt, activeClass: 'bg-selected text-accent-fg border border-accent/30 shadow-md' },
-  { href: '/evaluation', label: 'Evaluation', Icon: Icons.Chart, activeClass: 'bg-selected text-success-fg border border-success/40 shadow-md' },
+  { href: '/ask', label: 'Ask' },
+  { href: '/evaluation', label: 'Evaluation' },
 ];
 
 /* While a tab's navigation is blocked (in dev: the route compiling), cover the page with the loading
@@ -77,56 +77,58 @@ export function StudioHeader() {
     pathname.startsWith('/evaluation') ||
     (runner.status === 'online' && Boolean(runner.info.eval_mode));
 
+  if (!pathname || pathname === '/' || pathname === '/index.html') return null;
+
   const studios = showEvalStudios ? [...CORE_STUDIOS, ...EVAL_STUDIOS] : CORE_STUDIOS;
 
   return (
     <header className="border-b border-line-subtle bg-canvas/95 backdrop-blur-md sticky top-0 z-50 select-none">
-      <div className="max-w-[1400px] mx-auto px-3 sm:px-6 h-[56px] flex items-center justify-between gap-2">
+      <div className="w-full px-4 sm:px-5 h-[56px] flex items-center justify-between gap-4">
 
-        <Link href="/ide" className="flex items-center gap-3">
-          <div className="w-8 h-8 rounded-panel bg-raised border border-line flex items-center justify-center p-1.5">
-            <img src="/aionlabs.svg" alt="" className="w-full h-full object-contain" />
-          </div>
-          <span className="hidden lg:inline text-lg font-semibold text-fg tracking-tight">
-            Archon
-          </span>
-        </Link>
+        <div className="flex items-center gap-6 min-w-0">
+          <Link href="/" className="flex items-center gap-2.5 flex-shrink-0 group">
+            <img src="/aionlabs.svg" alt="" className="w-[18px] h-[18px] object-contain opacity-85 group-hover:opacity-100 transition-opacity" />
+            <span className="hidden sm:inline text-sm font-medium text-fg-strong tracking-tight">
+              Archon
+            </span>
+          </Link>
 
-        {/* Center Studio Switcher */}
-        <nav aria-label="Studios" className="flex items-center p-1 bg-surface border border-line rounded-panel shadow-inner gap-0.5 sm:gap-1 min-w-0">
-          {studios.map(({ href, label, Icon, activeClass }) => {
-            const active = pathname === href || pathname.startsWith(`${href}/`);
-            return (
-              <Link
-                key={href}
-                href={href}
-                aria-current={active ? 'page' : undefined}
-                title={label}
-                className={`flex items-center gap-2 px-2 sm:px-3.5 py-1.5 rounded-panel text-sm font-mono font-semibold transition-all cursor-pointer ${
-                  active ? activeClass : 'text-fg-subtle hover:text-fg-soft'
-                }`}
-              >
-                <Icon />
-                {/* Icons only on narrow screens; the label stays for screen readers */}
-                <span className="sr-only md:not-sr-only">{label}</span>
-                <NavPending label={label} />
-              </Link>
-            );
-          })}
-        </nav>
+          {/* Unboxed typographic Studio Switcher */}
+          <nav aria-label="Studios" className="flex items-center gap-1 min-w-0">
+            {studios.map(({ href, label }) => {
+              const active = pathname === href || pathname.startsWith(`${href}/`);
+              return (
+                <Link
+                  key={href}
+                  href={href}
+                  aria-current={active ? 'page' : undefined}
+                  title={label}
+                  className={`h-[56px] inline-flex items-center px-2.5 sm:px-3 text-sm transition-colors relative whitespace-nowrap cursor-pointer ${
+                    active
+                      ? 'text-fg-strong font-medium after:absolute after:inset-x-2.5 after:bottom-0 after:h-[1.5px] after:bg-accent-fg'
+                      : 'text-fg-muted hover:text-fg'
+                  }`}
+                >
+                  <span>{label}</span>
+                  <NavPending label={label} />
+                </Link>
+              );
+            })}
+          </nav>
+        </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-3 flex-shrink-0">
           <Link
             href="/discord"
             aria-current={pathname === '/discord' || pathname.startsWith('/discord/') ? 'page' : undefined}
             title={discordConnected ? 'Discord connected — open Discord portal' : 'Connect Discord bot or channel webhook'}
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-control border text-xs font-medium transition-colors ${
+            className={`flex items-center gap-1.5 px-1.5 py-1 text-xs transition-colors ${
               pathname === '/discord' || pathname.startsWith('/discord/')
-                ? 'bg-selected border-[#5865F2]/60 text-fg'
-                : 'bg-surface border-line text-fg-muted hover:text-fg-soft hover:border-line-strong'
+                ? 'text-fg-strong font-medium'
+                : 'text-fg-muted hover:text-fg'
             }`}
           >
-            <span className={`w-2 h-2 rounded-full ${discordConnected ? 'bg-success' : 'bg-[#5865F2]'}`} />
+            <span className={`w-1.5 h-1.5 rounded-full ${discordConnected ? 'bg-success' : 'bg-fg-subtle'}`} />
             <span className="hidden sm:inline">Discord</span>
             <NavPending label="Discord" />
           </Link>
@@ -134,9 +136,9 @@ export function StudioHeader() {
             onClick={openPalette}
             title={`Command palette (${shortcut})`}
             aria-label={`Command palette (${shortcut})`}
-            className="hidden sm:flex items-center gap-1.5 px-2 py-1 rounded-control border border-line bg-surface text-xs text-fg-muted hover:text-fg-soft hover:border-line-strong cursor-pointer"
+            className="hidden sm:flex items-center px-1.5 py-1 text-xs font-mono text-fg-subtle hover:text-fg cursor-pointer transition-colors"
           >
-            <kbd className="font-mono text-fg-soft">{shortcut}</kbd>
+            <kbd>{shortcut}</kbd>
           </button>
           <ServiceStatus appVersion={APP_VERSION} />
         </div>

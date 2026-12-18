@@ -71,8 +71,9 @@ class TestDiscordEndpointsAndCli(unittest.TestCase):
     def test_platform_discord_routes_and_workspace_audit(self):
         from fastapi.testclient import TestClient
 
-        from cli.ui_server import build_unified_app
+        from cli.ui_server import _ensure_import_paths, build_unified_app
         from conformance.scaffolder import init_workspace
+        _ensure_import_paths()
         from services.orchestrator_service.app.ci_approvals.discord_bot import run_discord_audit_summary
 
         tok = _fake_bot_token("222333444555666777")

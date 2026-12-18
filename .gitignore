@@ -80,3 +80,5 @@ copilot_ide/knowledge_graph.json
 # SSH keys (never commit)
 id_rsa
 id_rsa.pub
+.archon/ssh/
+.taste-skill/

@@ -27,7 +27,13 @@ test('all up reads green with latency on the directly probed services', () => {
 test('services reported down by the orchestrator make it amber', () => {
   const rows = serviceRows(orchestratorUp({ rag_service: false, ollama_gpu: false }), evalUp);
   assert.equal(byId(rows).rag.state, 'down');
-  assert.deepEqual(healthLevel(rows), { level: 'degraded', label: '2 services down' });
+  assert.deepEqual(healthLevel(rows), { level: 'degraded', label: '1 service down' });
+});
+
+test('optional ollama down alone stays green', () => {
+  const rows = serviceRows(orchestratorUp({ ollama_gpu: false }), evalUp);
+  assert.equal(byId(rows).ollama.optional, true);
+  assert.deepEqual(healthLevel(rows), { level: 'ok', label: 'All services up' });
 });
 
 test('evaluation down alone is one service down', () => {

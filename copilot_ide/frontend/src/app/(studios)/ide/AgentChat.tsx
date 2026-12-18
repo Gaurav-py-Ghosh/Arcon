@@ -104,14 +104,14 @@ export function AgentChat() {
             onClick={() => setRightPanelTab('conformance')}
             className={`flex-1 flex items-center justify-center gap-1.5 cursor-pointer border-b-2 transition-all ${
               rightPanelTab === 'conformance'
-                ? 'text-[#e8ff00] border-[#e8ff00] bg-surface font-semibold'
+                ? 'text-accent-fg border-accent bg-surface font-semibold'
                 : 'text-fg-subtle border-transparent hover:text-fg hover:bg-surface/40'
             }`}
           >
             <Icons.Conformance />
             <span>Conformance</span>
             {violationMarkers.length > 0 && (
-              <span className="px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-[#e8ff00]/20 text-[#e8ff00] border border-[#e8ff00]/40">
+              <span className="px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-accent/15 text-accent-fg border border-accent/35">
                 {violationMarkers.length}
               </span>
             )}
@@ -482,7 +482,7 @@ export function AgentChat() {
             } catch {}
           }}
         >
-          <div className="relative border border-line focus-within:border-accent/50 rounded-panel bg-surface transition-all overflow-hidden">
+          <div className="relative border border-line-subtle focus-within:border-line-strong rounded-panel bg-raised/50 transition-all overflow-hidden">
             {activeTab && (
               <div className="px-2.5 pt-2 flex items-center gap-1.5 flex-wrap">
                 <button
@@ -526,17 +526,17 @@ export function AgentChat() {
                   handleSendAgentMessage();
                 }
               }}
-              placeholder="Ask Archon Agent… (Enter to send)"
+              placeholder="Ask Archon, or /gen, /conf…"
               rows={2}
               className="w-full bg-transparent text-fg-soft p-2.5 text-sm font-mono focus:outline-none resize-none custom-scrollbar placeholder-fg-subtle select-text"
             />
             <div className="flex justify-between items-center gap-1.5 px-2.5 pb-2 select-none min-w-0">
-              <div className="min-w-0 flex-1 flex items-center gap-1.5">
+              <div className="min-w-0 flex-1 flex items-center gap-1">
                 <select
                   aria-label="Model"
                   value={selectedModel}
                   onChange={(e) => setSelectedModel(e.target.value)}
-                  className="min-w-0 max-w-[140px] bg-raised hover:bg-overlay text-fg-muted hover:text-fg-soft text-xs font-mono rounded-control px-2 py-1 border border-line focus:outline-none cursor-pointer truncate"
+                  className="min-w-0 max-w-[140px] bg-transparent text-fg-subtle hover:text-fg-soft text-xs font-mono rounded-control px-1.5 py-1 border-0 focus:outline-none cursor-pointer truncate"
                   title={selectedModel}
                 >
                   {models.map(m => (
@@ -546,7 +546,7 @@ export function AgentChat() {
                 <button
                   onClick={() => { setShowApiKeysModal(true); fetchApiKeyStatus(); }}
                   title="Models & API keys" aria-label="Models & API keys"
-                  className="flex-shrink-0 text-fg-subtle hover:text-accent-fg bg-raised hover:bg-selected p-1 rounded-control border border-line cursor-pointer transition-colors"
+                  className="flex-shrink-0 text-fg-subtle hover:text-accent-fg p-1 rounded-control cursor-pointer transition-colors"
                 >
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                     <circle cx="12" cy="12" r="3"/>
@@ -556,12 +556,12 @@ export function AgentChat() {
                 <button
                   onClick={() => handleCyclePermissionMode()}
                   title="Permission mode (Shift+Tab): Ask Approval → Auto-Edit → Full Auto"
-                  className={`flex-shrink-0 px-2 py-1 rounded-control text-[11px] font-mono transition-colors cursor-pointer border whitespace-nowrap ${
+                  className={`flex-shrink-0 px-2 py-1 rounded-control text-[11px] font-mono transition-colors cursor-pointer whitespace-nowrap ${
                     permissionMode === 'full_auto'
-                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40 font-semibold'
+                      ? 'text-success-fg font-semibold'
                       : permissionMode === 'auto_edit'
-                        ? 'bg-accent/15 text-accent-fg border-accent/40 font-semibold'
-                        : 'bg-raised text-fg-subtle border-line hover:text-fg-muted'
+                        ? 'text-accent-fg font-semibold'
+                        : 'text-fg-subtle hover:text-fg-muted'
                   }`}
                 >
                   {permissionMode === 'full_auto'
@@ -584,10 +584,10 @@ export function AgentChat() {
               <button
                 onClick={() => handleSendAgentMessage()}
                 disabled={!agentInput.trim() || agentLoading}
-                className={`flex-shrink-0 whitespace-nowrap px-3 py-1 rounded-control text-xs font-mono font-semibold transition-all flex items-center gap-1 cursor-pointer ${
+                className={`flex-shrink-0 whitespace-nowrap px-2.5 py-1 rounded-control text-xs font-mono font-medium transition-all flex items-center gap-1 ${
                   agentInput.trim() && !agentLoading
-                    ? 'bg-accent hover:bg-accent-strong text-white'
-                    : 'bg-selected text-fg-subtle cursor-not-allowed'
+                    ? 'bg-fg-strong hover:bg-fg text-canvas cursor-pointer'
+                    : 'text-fg-subtle cursor-not-allowed'
                 }`}
               >
                 <span>Send</span>

@@ -6,7 +6,7 @@
  * Keep ids stable once shipped. Studios attach the code that runs each one.
  */
 
-export type StudioRoute = '/ask' | '/ide' | '/evaluation' | '/architect' | '/conformance' | '/discord';
+export type StudioRoute = '/' | '/ask' | '/ide' | '/evaluation' | '/architect' | '/conformance' | '/discord';
 
 export interface CommandArg {
   name: string;
@@ -27,6 +27,7 @@ export interface CommandSpec {
 }
 
 export const COMMANDS: CommandSpec[] = [
+  { id: 'studio.home', title: 'Go to Home', group: 'Go to', keywords: ['start', 'landing', 'david', 'prompt'] },
   { id: 'studio.ask', title: 'Go to Ask', group: 'Go to', keywords: ['rag', 'search', 'docs', 'question'] },
   { id: 'studio.ide', title: 'Go to IDE', group: 'Go to', keywords: ['editor', 'code', 'agent'] },
   { id: 'studio.evaluation', title: 'Go to Evaluation', group: 'Go to', keywords: ['benchmark', 'metrics', 'dashboard'] },

@@ -19,6 +19,7 @@ export interface ServiceRow {
   name: string;
   port: number;
   state: ServiceState;
+  optional?: boolean;
   latencyMs?: number;
   version?: string;
   note?: string;
@@ -50,7 +51,7 @@ export function serviceRows(orchestrator: Probe | null, evaluation: Probe | null
     { id: 'ingestion', name: 'Ingestion', port: 8002, state: viaOrchestrator('ingestion_service'), note: relayNote },
     { id: 'evaluation', name: 'Evaluation', port: 8003, state: direct(evaluation), latencyMs: evaluation?.ok ? evaluation.ms : undefined, version: version(evaluation?.body) },
     { id: 'arcgen', name: 'ArcGen & Conformance', port: 8000, state: direct(orchestrator), note: 'Routes inside the orchestrator' },
-    { id: 'ollama', name: 'Ollama', port: 11434, state: viaOrchestrator('ollama_gpu'), note: relayNote ?? 'Local models; cloud models still work without it' },
+    { id: 'ollama', name: 'Ollama', port: 11434, state: viaOrchestrator('ollama_gpu'), optional: true, note: relayNote ?? 'Local models; cloud models still work without it' },
   ];
 }
 
@@ -58,7 +59,7 @@ export function healthLevel(rows: ServiceRow[]): { level: HealthLevel; label: st
   const orchestrator = rows.find(r => r.id === 'orchestrator');
   if (!orchestrator || orchestrator.state === 'unknown') return { level: 'checking', label: 'Checking services' };
   if (orchestrator.state === 'down') return { level: 'down', label: 'Backend offline' };
-  const down = rows.filter(r => r.state === 'down').length;
+  const down = rows.filter(r => !r.optional && r.state === 'down').length;
   if (down === 0) return { level: 'ok', label: 'All services up' };
   return { level: 'degraded', label: `${down} ${down === 1 ? 'service' : 'services'} down` };
 }

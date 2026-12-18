@@ -420,9 +420,9 @@ class TestCloudJury(unittest.TestCase):
         self.assertNotIn("openai/gpt-oss-120b", seated)
 
     def test_adk_panel_swaps_blocked_models_and_falls_back_to_groq(self):
-        try:
-            from app.jury.panel import JUROR_ERROR, AdkJuryPanel
-        except ImportError:
+        from app.jury.panel import HAS_GOOGLE_ADK, JUROR_ERROR, AdkJuryPanel
+
+        if not HAS_GOOGLE_ADK:
             self.skipTest("google-adk not installed in this environment")
         from unittest.mock import MagicMock
         from app.llm import BLOCKED_MODELS
@@ -470,6 +470,49 @@ class TestCloudJury(unittest.TestCase):
             emitted = []
             with patch("app.jury.panel.InMemoryRunner", _FakeRunner):
                 res = panel.judge_many([("normalization", seats)], lambda c, v: emitted.append(v))
+            verdicts = res["normalization"]
+            self.assertEqual(len(verdicts), 2)
+            self.assertTrue(all(v.ok for v in verdicts))
+            self.assertEqual({v.model for v in verdicts}, {"openai/gpt-oss-20b", "openai/gpt-oss-120b"})
+            self.assertEqual(len(emitted), 2)
+        finally:
+            BLOCKED_MODELS.clear()
+
+    def test_native_panel_swaps_blocked_models_without_google_adk(self):
+        import asyncio
+        from app.jury.panel import AdkJuryPanel
+        from app.llm import BLOCKED_MODELS
+
+        BLOCKED_MODELS.clear()
+        try:
+            live = ["allam-2-7b", "openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"]
+            rubric = load_rubric().for_mode(is_cloud=True, available_providers={"groq"}, available_models=live)
+            panel = AdkJuryPanel(rubric=rubric, is_cloud=True, api_keys={"groq": "gsk_test"})
+            cp = rubric.checkpoints["normalization"]
+            case = normalization_case(RAW, _srs(), cp, seed=1)
+            seats = [
+                ("Juror 1", JurorSpec(model="qwen/qwen3.8-27b", family="qwen", provider="groq", fmt="no_think"), case),
+                ("Juror 2", JurorSpec(model="allam-2-7b", family="allam", provider="groq", fmt="json"), case),
+            ]
+
+            class _Resp:
+                def __init__(self, status_code, data):
+                    self.status_code = status_code
+                    self._data = data
+                    self.text = json.dumps(data)
+
+                def json(self):
+                    return self._data
+
+            def fake_post(url, headers=None, json=None, timeout=None):
+                model = (json or {}).get("model", "")
+                if "qwen3.8" in model or "allam" in model:
+                    return _Resp(403, {"error": {"code": "model_permission_blocked_org"}})
+                return _Resp(200, {"choices": [{"message": {"content": _answers(N1="yes", N2="yes", N3="yes")}}]})
+
+            emitted = []
+            with patch("app.jury.panel.requests.post", side_effect=fake_post):
+                res = asyncio.run(panel._judge_many_native([("normalization", seats)], lambda c, v: emitted.append(v)))
             verdicts = res["normalization"]
             self.assertEqual(len(verdicts), 2)
             self.assertTrue(all(v.ok for v in verdicts))

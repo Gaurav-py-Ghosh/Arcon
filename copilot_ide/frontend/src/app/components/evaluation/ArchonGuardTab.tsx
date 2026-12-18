@@ -876,7 +876,7 @@ export function ArchonGuardTab({ onNavigateTab }: ArchonGuardTabProps) {
   return (
     <div className="space-y-10 animate-fade-in pb-12">
       {/* Hero Banner */}
-      <div className="rounded-panel bg-gradient-to-br from-raised via-surface to-canvas border border-line-strong p-6 md:p-8 space-y-4">
+      <div className="rounded-panel bg-surface border border-line-strong p-6 md:p-8 space-y-4">
         <div className="flex flex-wrap items-center gap-2">
           <span className="px-2.5 py-0.5 rounded-full bg-accent/15 border border-accent/35 text-accent-fg text-xs font-mono font-bold tracking-wide">
             AGENTIC ARCHITECTURE · ARCHON GUARD

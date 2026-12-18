@@ -5,6 +5,7 @@ import asyncio
 from contextlib import asynccontextmanager
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -38,6 +39,18 @@ def find_ui_dist() -> Optional[Path]:
         if cand and cand.is_dir() and (cand / "index.html").is_file():
             return cand.resolve()
     return None
+
+
+def _auto_build_ui_dist(echo=print) -> Optional[Path]:
+    """Build the static Next.js frontend bundle automatically on first run if npm is available."""
+    frontend_dir = REPO_ROOT / "copilot_ide" / "frontend"
+    npm_bin = shutil.which("npm")
+    if (frontend_dir / "package.json").is_file() and npm_bin:
+        echo("Building Archon Web Studio static bundle (first run only)...")
+        if not (frontend_dir / "node_modules").is_dir():
+            subprocess.run([npm_bin, "ci"], cwd=str(frontend_dir), check=False)
+        subprocess.run([npm_bin, "run", "build:static"], cwd=str(frontend_dir), check=False)
+    return find_ui_dist()
 
 
 def _ensure_import_paths() -> None:
@@ -335,10 +348,13 @@ def build_unified_app(
     # ── Static Prebuilt Next.js UI Mount ──
     dist_dir = ui_dist or find_ui_dist()
     if dist_dir and dist_dir.is_dir():
-        @app.get("/", include_in_schema=False)
-        async def root_redirect():
-            dest = "/ide/?eval=1" if eval_mode else "/ide/"
-            return RedirectResponse(url=dest, status_code=307)
+        if eval_mode:
+            @app.get("/", include_in_schema=False)
+            async def root_eval_redirect(request: Request):
+                if "eval" not in request.query_params:
+                    return RedirectResponse(url="/?eval=1", status_code=307)
+                index_file = dist_dir / "index.html"
+                return Response(content=index_file.read_text(encoding="utf-8"), media_type="text/html")
 
         app.mount("/", StaticFiles(directory=str(dist_dir), html=True), name="archon-ui")
 
@@ -383,7 +399,7 @@ def serve_ui(
             )
         except Exception:
             pass
-        target_url = f"http://{host}:{port}/ide/{query_suffix}"
+        target_url = f"http://{host}:{port}/{query_suffix}"
         echo(f"Archon UI already running at http://{host}:{port} — switched workspace to {ws}")
         if open_browser:
             webbrowser.open(target_url)
@@ -393,7 +409,7 @@ def serve_ui(
     while _port_in_use(host, chosen_port) and chosen_port < port + 16:
         chosen_port += 1
 
-    dist_dir = None if dev_mode else find_ui_dist()
+    dist_dir = None if dev_mode else (find_ui_dist() or _auto_build_ui_dist(echo=echo))
     app = build_unified_app(workspace=ws, eval_mode=eval_mode, ui_dist=dist_dir)
 
     if dev_mode:
@@ -403,7 +419,7 @@ def serve_ui(
         env["NEXT_PUBLIC_ARCGEN_API_URL"] = f"http://{host}:{chosen_port}"
         env["NEXT_PUBLIC_RUNNER_URL"] = f"http://{host}:{chosen_port}"
         next_proc = subprocess.Popen(["npm", "run", "dev"], cwd=str(frontend_dir), env=env)
-        target_url = f"http://localhost:3000/ide{query_suffix}"
+        target_url = f"http://localhost:3000/{query_suffix}"
         echo(f"Archon Backend on http://{host}:{chosen_port}")
         echo(f"Archon Dev UI on {target_url}")
         if open_browser:
@@ -417,7 +433,7 @@ def serve_ui(
     if not dist_dir:
         echo("Prebuilt static UI bundle not found; serving API + runner only. Build with: cd copilot_ide/frontend && npm run build:static")
 
-    target_url = f"http://{host}:{chosen_port}/ide/{query_suffix}"
+    target_url = f"http://{host}:{chosen_port}/{query_suffix}"
     echo(f"Archon UI on http://{host}:{chosen_port}")
     echo(f"  workspace  {ws}")
     echo(f"  studio     {target_url}")

@@ -23,15 +23,24 @@ import json
 import logging
 import os
 import time
-from typing import AsyncGenerator, Callable, Dict, List, Optional, Set, Tuple
+from typing import Any, AsyncGenerator, Callable, Dict, List, Optional, Set, Tuple
 
-from google.adk.agents import LlmAgent, ParallelAgent, SequentialAgent
-from google.adk.models.lite_llm import LiteLlm
-from google.adk.models.llm_response import LlmResponse
-from google.adk.runners import InMemoryRunner
-from google.genai import types
-from pydantic import PrivateAttr
+import requests
 
+try:
+    from google.adk.agents import LlmAgent, ParallelAgent, SequentialAgent
+    from google.adk.models.lite_llm import LiteLlm
+    from google.adk.models.llm_response import LlmResponse
+    from google.adk.runners import InMemoryRunner
+    from google.genai import types
+    from pydantic import PrivateAttr
+
+    HAS_GOOGLE_ADK = True
+except ImportError:
+    LlmAgent = ParallelAgent = SequentialAgent = LiteLlm = LlmResponse = InMemoryRunner = types = PrivateAttr = None  # type: ignore[assignment]
+    HAS_GOOGLE_ADK = False
+
+from app import llm_settings
 from app.jury.aggregate import parse_verdict
 from app.jury.case import Case
 from app.jury.models import CheckpointName, FmtMode, JurorSpec, JurorVerdict, Rubric, load_rubric
@@ -39,6 +48,7 @@ from app.jury.roster import family_of
 from app.llm import (
     BLOCKED_MODELS,
     DEFAULT_OLLAMA_HOST,
+    DEFAULT_OMNIKEY_BASE,
     GroqClient,
     clean_thinking,
     get_ollama_host,
@@ -69,19 +79,23 @@ Seat = Tuple[str, JurorSpec, Case]
 Sitting = Tuple[CheckpointName, List[Seat]]
 
 
-class _GatedJuror(SequentialAgent):
-    """One juror's checkpoints in order, holding the shared gate throughout so its model stays loaded."""
+if HAS_GOOGLE_ADK:
 
-    _gate: Optional[asyncio.Semaphore] = PrivateAttr(default=None)
+    class _GatedJuror(SequentialAgent):
+        """One juror's checkpoints in order, holding the shared gate throughout so its model stays loaded."""
 
-    async def _run_async_impl(self, ctx) -> AsyncGenerator:
-        if self._gate is None:
-            async for e in super()._run_async_impl(ctx):
-                yield e
-            return
-        async with self._gate:
-            async for e in super()._run_async_impl(ctx):
-                yield e
+        _gate: Optional[asyncio.Semaphore] = PrivateAttr(default=None)
+
+        async def _run_async_impl(self, ctx) -> AsyncGenerator:
+            if self._gate is None:
+                async for e in super()._run_async_impl(ctx):
+                    yield e
+                return
+            async with self._gate:
+                async for e in super()._run_async_impl(ctx):
+                    yield e
+else:
+    _GatedJuror = None
 
 
 def _on_model_error(callback_context, llm_request, error) -> LlmResponse:
@@ -188,6 +202,332 @@ class AdkJuryPanel:
         # Called from the pipeline's worker thread, which has no running event loop.
         return asyncio.run(self._judge_many(sittings, on_verdict))
 
+    def _build_juror_prompt(self, checkpoint: CheckpointName, spec: JurorSpec, case: Case) -> str:
+        ids = ", ".join(it.id for it in self.rubric.checkpoints[checkpoint].items)
+        return (
+            JUROR_INSTRUCTION + case.text
+            + f"\n\nAnswer EVERY question ({ids}), one entry each, in the JSON format above."
+            + (f"\n{spec.prompt_suffix}" if spec.prompt_suffix else "")
+        )
+
+    async def _call_native_juror(self, spec: JurorSpec, prompt: str, force_no_fmt: bool = False) -> str:
+        """Direct HTTP juror invocation (Groq, OmniKey/Gemini, or local Ollama) without google-adk/litellm."""
+        user_msg = prompt + "\n\nDeliver your verdict as JSON."
+
+        if self.is_cloud or (spec.provider and spec.provider != "ollama"):
+            prov = (spec.provider or "groq").lower()
+
+            if prov in ("omnikey", "gemini"):
+                key = (
+                    self.api_keys.get("omnikey")
+                    or self.api_keys.get("gemini")
+                    or os.getenv("OMNIKEY_API_KEY")
+                    or os.getenv("GEMINI_API_KEY")
+                    or os.getenv("GOOGLE_API_KEY")
+                    or os.getenv("omnikey")
+                    or llm_settings.api_key("omnikey")[0]
+                    or ""
+                ).strip().strip("\"'")
+                base_url = (
+                    "https://generativelanguage.googleapis.com/v1beta"
+                    if (prov == "gemini" or key.startswith("AIza"))
+                    else (os.getenv("OMNIKEY_BASE_URL") or DEFAULT_OMNIKEY_BASE).rstrip("/")
+                )
+                model_id = spec.model.removeprefix("gemini/").removeprefix("models/")
+                gen_cfg: Dict[str, Any] = {
+                    "temperature": 0.0,
+                    "maxOutputTokens": 4096,
+                    "thinkingConfig": {"thinkingBudget": 0},
+                }
+                if spec.fmt == "json" and not force_no_fmt:
+                    gen_cfg["responseMimeType"] = "application/json"
+                r = await asyncio.to_thread(
+                    requests.post,
+                    f"{base_url}/models/{model_id}:generateContent?key={key}",
+                    headers={"x-goog-api-key": key, "Content-Type": "application/json"},
+                    json={"contents": [{"parts": [{"text": user_msg}]}], "generationConfig": gen_cfg},
+                    timeout=90,
+                )
+                if r.status_code != 200:
+                    return f"{JUROR_ERROR} HTTP {r.status_code}: {r.text[:300]}"
+                parts = (((r.json().get("candidates") or [{}])[0].get("content") or {}).get("parts")) or []
+                non_thought = "".join(str(p.get("text", "")) for p in parts if p.get("text") and not p.get("thought"))
+                return non_thought or "".join(str(p.get("text", "")) for p in parts if p.get("text"))
+
+            key = (
+                self.api_keys.get("groq")
+                or os.getenv("GROQ_API_KEY")
+                or os.getenv("groq")
+                or llm_settings.api_key("groq")[0]
+                or ""
+            ).strip().strip("\"'")
+            model_id = spec.model.removeprefix("groq/")
+            payload: Dict[str, Any] = {
+                "model": model_id,
+                "messages": [
+                    {"role": "system", "content": "You are an independent architecture reviewer. Output valid JSON only."},
+                    {"role": "user", "content": user_msg},
+                ],
+                "temperature": 0.0,
+                "max_tokens": 4096,
+            }
+            if spec.fmt == "json" and not force_no_fmt:
+                payload["response_format"] = {"type": "json_object"}
+            if spec.fmt == "no_think":
+                payload["reasoning_effort"] = "none"
+            elif "gpt-oss" in model_id.lower():
+                payload["reasoning_effort"] = "low"
+            r = await asyncio.to_thread(
+                requests.post,
+                "https://api.groq.com/openai/v1/chat/completions",
+                headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+                json=payload,
+                timeout=90,
+            )
+            if r.status_code != 200:
+                return f"{JUROR_ERROR} HTTP {r.status_code}: {r.text[:300]}"
+            return ((r.json().get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+
+        model_id = spec.model.removeprefix("ollama_chat/").removeprefix("ollama/")
+        ollama_payload: Dict[str, Any] = {
+            "model": model_id,
+            "messages": [{"role": "user", "content": user_msg}],
+            "stream": False,
+            "options": {"temperature": 0.0, "num_ctx": self.rubric.ollama.num_ctx},
+        }
+        if spec.fmt == "json" and not force_no_fmt:
+            ollama_payload["format"] = "json"
+        if spec.think is False or spec.fmt == "no_think":
+            ollama_payload["think"] = False
+        r = await asyncio.to_thread(
+            requests.post,
+            f"{self.host.rstrip('/')}/api/chat",
+            json=ollama_payload,
+            timeout=self.rubric.ollama.timeout_s,
+        )
+        if r.status_code != 200:
+            return f"{JUROR_ERROR} HTTP {r.status_code}: {r.text[:300]}"
+        return (r.json().get("message") or {}).get("content") or ""
+
+    async def _judge_many_native(self, sittings: List[Sitting], on_verdict) -> Dict[CheckpointName, List[JurorVerdict]]:
+        """Native concurrent juror panel used when google-adk/litellm are not installed."""
+        concurrency = 1 if self.is_cloud else max(1, self.rubric.ollama.max_concurrent)
+        gate = asyncio.Semaphore(concurrency)
+        by_name: Dict[str, Tuple[CheckpointName, Seat]] = {}
+        per_model: Dict[str, List[Tuple[str, CheckpointName, Seat]]] = {}
+        order: Dict[CheckpointName, List[str]] = {}
+        for checkpoint, seats in sittings:
+            order[checkpoint] = []
+            for i, seat in enumerate(seats, 1):
+                name = f"juror_{i}_{checkpoint}"
+                _, spec, _ = seat
+                by_name[name] = (checkpoint, seat)
+                per_model.setdefault(spec.model, []).append((name, checkpoint, seat))
+                order[checkpoint].append(name)
+
+        verdicts: Dict[str, JurorVerdict] = {}
+        blocked_models: Set[str] = set(BLOCKED_MODELS)
+        used_replacements: Set[str] = set()
+
+        def _pick_replacement(cur_model: str, prefer_unused: bool = True) -> Optional[JurorSpec]:
+            candidates = list(self.rubric.spares or []) + list(self.rubric.jurors or [])
+            if self.is_cloud:
+                candidates.extend([
+                    JurorSpec(model="openai/gpt-oss-20b", family="openai", provider="groq", fmt="json"),
+                    JurorSpec(model="openai/gpt-oss-120b", family="openai", provider="groq", fmt="json"),
+                ])
+            cur_low = cur_model.lower()
+            eligible = [
+                cand for cand in candidates
+                if not cand.skip and not is_model_blocked(cand.model) and cand.model.lower() not in blocked_models
+            ]
+            if prefer_unused:
+                for cand in eligible:
+                    low = cand.model.lower()
+                    if low != cur_low and low not in used_replacements:
+                        return cand
+            for cand in eligible:
+                if cand.model.lower() != cur_low:
+                    return cand
+            return eligible[0] if eligible else None
+
+        async def _direct_cloud_fallback(
+            checkpoint: CheckpointName, seat: str, spec: JurorSpec, case: Case
+        ) -> Optional[JurorVerdict]:
+            if not self.is_cloud:
+                return None
+            prov = (spec.provider or "groq").lower()
+            groq_key = (
+                self.api_keys.get("groq")
+                or os.getenv("GROQ_API_KEY")
+                or os.getenv("groq")
+                or ""
+            ).strip().strip("\"'")
+            if prov != "groq" or not groq_key:
+                return None
+            model_id = spec.model
+            if is_model_blocked(model_id) or model_id.lower() in blocked_models:
+                rep = _pick_replacement(model_id)
+                model_id = rep.model if rep else "openai/gpt-oss-20b"
+            model_id = model_id.removeprefix("groq/")
+            cp = self.rubric.checkpoints[checkpoint]
+            prompt = self._build_juror_prompt(checkpoint, spec, case)
+            t1 = time.monotonic()
+            try:
+                gc = GroqClient(api_key=groq_key, model=model_id)
+                res = await asyncio.to_thread(
+                    gc.generate_json,
+                    system_prompt="You are an independent architecture reviewer. Output valid JSON only.",
+                    user_prompt=prompt,
+                    target_schema=None,
+                    temperature=0.0,
+                    max_tokens=4096,
+                )
+                raw_json = json.dumps(res) if isinstance(res, (dict, list)) else str(res)
+                used_model = gc.active_model
+                used_spec = JurorSpec(
+                    model=used_model,
+                    family=family_of(used_model),
+                    provider="groq",
+                    fmt="json",
+                )
+                v = parse_verdict(raw_json, cp, case, seat, used_spec, seconds=round(time.monotonic() - t1, 1))
+                return v if v.ok else None
+            except Exception as fb_err:
+                logger.warning(f"{checkpoint}: {seat} direct GroqClient fallback failed: {fb_err}")
+                return None
+
+        async def _run_juror(n: int, model_name: str, items: List[Tuple[str, CheckpointName, Seat]]) -> None:
+            async with gate:
+                current_spec: Optional[JurorSpec] = None
+                for agent_name, checkpoint, (seat, spec, case) in items:
+                    if agent_name in verdicts:
+                        continue
+                    cp = self.rubric.checkpoints[checkpoint]
+                    force_no_fmt = False
+                    if current_spec is not None and current_spec.model != spec.model:
+                        spec = current_spec
+                    elif is_model_blocked(spec.model) or spec.model.lower() in blocked_models:
+                        replacement = _pick_replacement(spec.model)
+                        if replacement:
+                            current_spec = spec = replacement
+                            used_replacements.add(replacement.model.lower())
+
+                    last_failed_verdict: Optional[JurorVerdict] = None
+                    for attempt in range(4):
+                        t0 = time.monotonic()
+                        try:
+                            prompt = self._build_juror_prompt(checkpoint, spec, case)
+                            raw_text = await self._call_native_juror(spec, prompt, force_no_fmt=force_no_fmt)
+                            seconds = round(time.monotonic() - t0, 1)
+                            text = clean_thinking(raw_text)
+                            if text.startswith(JUROR_ERROR):
+                                err_str = text[len(JUROR_ERROR):].strip()
+                                err_low = err_str.lower()
+                                if any(k in err_low for k in (
+                                    "blocked", "permission", "403", "not_found", "404",
+                                    "model_permission_blocked_org", "model_decommissioned", "decommissioned",
+                                )):
+                                    mark_model_blocked(spec.model)
+                                    blocked_models.add(spec.model.lower())
+                                    if attempt < 3:
+                                        replacement = _pick_replacement(spec.model)
+                                        if replacement:
+                                            logger.warning(
+                                                f"{agent_name} ({spec.model}) blocked/unavailable ({err_str[:100]}); "
+                                                f"swapping to {replacement.model}..."
+                                            )
+                                            current_spec = spec = replacement
+                                            used_replacements.add(replacement.model.lower())
+                                            force_no_fmt = False
+                                            await asyncio.sleep(0.5)
+                                            continue
+                                if attempt < 3 and any(k in err_low for k in ("429", "rate_limit", "tpm", "rpm")):
+                                    replacement = _pick_replacement(spec.model)
+                                    if replacement and replacement.model.lower() != spec.model.lower():
+                                        logger.info(f"{agent_name} ({spec.model}) hit rate limit; swapping to {replacement.model}...")
+                                        current_spec = spec = replacement
+                                        used_replacements.add(replacement.model.lower())
+                                        force_no_fmt = False
+                                        await asyncio.sleep(0.5)
+                                    else:
+                                        logger.info(f"{agent_name} hit rate limit, waiting 5s before retry...")
+                                        await asyncio.sleep(5)
+                                    continue
+                                if attempt < 3 and not force_no_fmt and any(k in err_low for k in (
+                                    "400", "bad_request", "response_format", "json_object", "json_validate_failed", "unsupported",
+                                )):
+                                    logger.info(f"{agent_name} hit format error, retrying without response_format...")
+                                    force_no_fmt = True
+                                    await asyncio.sleep(0.5)
+                                    continue
+                                last_failed_verdict = JurorVerdict(
+                                    juror=seat, model=spec.model, family=spec.family,
+                                    ok=False, error=err_str, seconds=seconds,
+                                )
+                                break
+
+                            if not text.strip():
+                                if attempt < 3:
+                                    await asyncio.sleep(1)
+                                    continue
+                                break
+
+                            v = parse_verdict(text, cp, case, seat, spec, seconds=seconds)
+                            if v.ok:
+                                verdicts[agent_name] = v
+                                on_verdict(checkpoint, v)
+                                break
+                            if not force_no_fmt and attempt < 3:
+                                logger.info(f"{agent_name} ({spec.model}) returned unparseable output; retrying without response_format...")
+                                force_no_fmt = True
+                                await asyncio.sleep(0.5)
+                                continue
+                            last_failed_verdict = v
+                            break
+                        except Exception as e:
+                            logger.error(f"Native juror {n} ({model_name}) {agent_name} failed: {e}", exc_info=True)
+                            last_failed_verdict = JurorVerdict(
+                                juror=seat, model=spec.model, family=spec.family,
+                                ok=False, error=str(e)[:300], seconds=round(time.monotonic() - t0, 1),
+                            )
+                            if attempt < 3:
+                                await asyncio.sleep(2)
+
+                    if agent_name not in verdicts:
+                        fb_v = await _direct_cloud_fallback(checkpoint, seat, spec, case)
+                        if fb_v is not None:
+                            current_spec = JurorSpec(
+                                model=fb_v.model, family=fb_v.family, provider="groq", fmt="json"
+                            )
+                            used_replacements.add(fb_v.model.lower())
+                            verdicts[agent_name] = fb_v
+                            on_verdict(checkpoint, fb_v)
+                        elif last_failed_verdict is not None:
+                            logger.warning(f"{checkpoint}: {seat} ({last_failed_verdict.model}) abstained: {last_failed_verdict.error}")
+                            verdicts[agent_name] = last_failed_verdict
+                            on_verdict(checkpoint, last_failed_verdict)
+
+        tasks = [
+            _run_juror(n, model, items)
+            for n, (model, items) in enumerate(per_model.items(), 1)
+        ]
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+        out: Dict[CheckpointName, List[JurorVerdict]] = {}
+        for checkpoint, names in order.items():
+            out[checkpoint] = []
+            for name in names:
+                if name in verdicts:
+                    out[checkpoint].append(verdicts[name])
+                    continue
+                _, (seat, spec, _) = by_name[name]
+                v = JurorVerdict(juror=seat, model=spec.model, family=spec.family, ok=False, error="no response")
+                logger.warning(f"{checkpoint}: {seat} ({spec.model}) abstained: no response")
+                on_verdict(checkpoint, v)
+                out[checkpoint].append(v)
+        return out
+
     def _agent(
         self, checkpoint: CheckpointName, idx: int, spec: JurorSpec, case: Case, force_no_fmt: bool = False
     ) -> LlmAgent:
@@ -259,6 +599,8 @@ class AdkJuryPanel:
         )
 
     async def _judge_many(self, sittings: List[Sitting], on_verdict) -> Dict[CheckpointName, List[JurorVerdict]]:
+        if not HAS_GOOGLE_ADK and InMemoryRunner is None:
+            return await self._judge_many_native(sittings, on_verdict)
         concurrency = 1 if self.is_cloud else max(1, self.rubric.ollama.max_concurrent)
         gate = asyncio.Semaphore(concurrency)
         # agent name -> (checkpoint, seat); jurors keyed by model so a model is loaded once

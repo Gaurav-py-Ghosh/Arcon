@@ -561,7 +561,7 @@ export function ConformancePanel() {
         </div>
         <Link
           href={`/conformance${currentProjectPath ? `?path=${encodeURIComponent(currentProjectPath)}` : ''}`}
-          className="text-[11px] text-[#e8ff00] hover:underline flex items-center gap-1"
+          className="text-[11px] text-accent-fg hover:underline flex items-center gap-1"
           title="Open interactive 3D reality graph in Conformance Studio"
         >
           <span>Open Graph</span>
@@ -634,7 +634,7 @@ export function ConformancePanel() {
             <button
               onClick={runReaudit}
               disabled={auditing || healRunning}
-              className="flex-1 py-1.5 px-2.5 rounded bg-[#e8ff00] hover:bg-[#d6ec00] text-black font-bold text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+              className="flex-1 py-1.5 px-2.5 rounded bg-accent-strong hover:bg-accent-hover text-[#0b0b0a] font-bold text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
             >
               <Icons.Refresh />
               <span>{auditing ? 'Scanning...' : session ? 'Re-Audit' : 'Scan Workspace'}</span>

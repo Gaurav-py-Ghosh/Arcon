@@ -55,7 +55,14 @@ def detect_default_provider() -> str:
     return "none"
 
 
-def export_report(report: ConformanceReport, ruleset: Dict[str, Any], target_dir: str, out_path: str):
+def export_report(
+    report: ConformanceReport,
+    ruleset: Dict[str, Any],
+    target_dir: str,
+    out_path: str,
+    G: Optional[Any] = None,
+    mapping: Optional[Dict[str, str]] = None,
+):
     """Exports the audit report to JSON, HTML, or Markdown."""
     ext = os.path.splitext(out_path)[1].lower()
 
@@ -65,6 +72,22 @@ def export_report(report: ConformanceReport, ruleset: Dict[str, Any], target_dir
         click.secho(f"📄 Saved JSON audit report to: {out_path}", fg="cyan")
 
     elif ext in [".html", ".htm"]:
+        if G is not None:
+            from conformance.visualize import generate_interactive_html
+
+            generate_interactive_html(
+                G=G,
+                output_file=out_path,
+                mapping=mapping,
+                violations=report.violations,
+                score=report.score,
+                total_edges_checked=report.total_edges_checked,
+                project_name=ruleset.get("project_name", "Audit"),
+                target_dir=target_dir,
+                quiet=True,
+            )
+            click.secho(f"📄 Saved interactive HTML audit report to: {out_path}", fg="cyan")
+            return
         violations_html = ""
         for idx, v in enumerate(report.violations, 1):
             line_str = f"Line {v.line_number}: " if v.line_number else ""
@@ -361,7 +384,7 @@ def check_command(target: Optional[str], repo: Optional[str], rules: str, provid
 
     # 2. Extract AST dependencies
     click.echo(f"🔍 Scanning codebase AST: {click.style(os.path.abspath(codebase_path), bold=True)}")
-    raw_deps, module_to_file, _comp_roots = scan_project_ast(codebase_path, exclude_dirs=list(exclude))
+    raw_deps, module_to_file, composition_roots = scan_project_ast(codebase_path, exclude_dirs=list(exclude))
     if not raw_deps:
         click.secho(f"⚠️  No supported source files (.py, .ts, .tsx, .js, .jsx) found in {codebase_path}.", fg="yellow")
         sys.exit(0)
@@ -375,6 +398,9 @@ def check_command(target: Optional[str], repo: Optional[str], rules: str, provid
     chosen_provider = provider or detect_default_provider()
     mapping = resolve_layer_mapping(internal_nodes, rules_data, ruleset_path=rules_path, provider=chosen_provider,
                                     root_dir=codebase_path)
+    for cr in composition_roots:
+        if cr in G.nodes:
+            mapping[cr] = "CompositionRoot"
 
     # 5. Run deterministic checker
     report = check_architecture(G=G, mapping=mapping, ruleset=rules_data)
@@ -413,7 +439,7 @@ def check_command(target: Optional[str], repo: Optional[str], rules: str, provid
 
     # 7. Export report if requested
     if out:
-        export_report(report, rules_data, codebase_path, out)
+        export_report(report, rules_data, codebase_path, out, G=G, mapping=mapping)
 
     from conformance.jenkins import auto_trigger_jenkins_after_audit
     j_ok, j_msg = auto_trigger_jenkins_after_audit(codebase_path, rules)

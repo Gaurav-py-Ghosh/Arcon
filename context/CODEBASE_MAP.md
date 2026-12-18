@@ -108,7 +108,9 @@ File-by-file navigation index for Archon on branch `main`. Update this file when
 - `services/evaluation_service/app/` (:8003, `eval` profile) — `main.py`, `config.py`, `evaluator.py`, `judge.py`, `metrics.py`, `questions.py`, `codebase_questions.py`, `corpus_loader.py`, `ablation_runner.py`, `storage.py`, `R2ABENCH/`.
 
 ### `copilot_ide/frontend/src/app/(studios)/` — Studio Routes
-- `StudioHeader.tsx`, `ServiceStatus.tsx`, `CommandPalette.tsx`, `ModelsContext.tsx`, `layout.tsx` — Shared top navigation shell (3 core studios + Discord status pill + compact `Ctrl+K` palette + minimal service health dot).
+- `page.tsx`, `ArchonHome.tsx` — Sanctuary Home (`/`) with interactive ASCII David canvas, minimal prompt bar, and slash routing (`/gen`, `/conf`, `/edit`, `/discord`).
+- `StudioHeader.tsx`, `ServiceStatus.tsx`, `CommandPalette.tsx`, `ModelsContext.tsx`, `layout.tsx` — Shared top navigation shell (3 core studios + Discord status pill + compact `Ctrl+K` palette + minimal service health dot; hidden on `/`).
+- `src/lib/slashCommands.ts` — Pure slash-command router (`resolveSlashInput`, `applySlashSideEffects`, `SLASH_HINTS`).
 - `ide/` — Code Editor studio (`page.tsx`, `Sidebar.tsx`, `EditorPane.tsx`, `AgentChat.tsx`, `IdeDialogs.tsx`, `TerminalPanel.tsx`, `ConformancePanel.tsx`, `useIdeStore.ts`).
 - `architect/` — Architecture design studio (`page.tsx`).
 - `conformance/` — Conformance audit & graph studio (`page.tsx`).

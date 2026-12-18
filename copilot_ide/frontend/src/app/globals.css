@@ -6,39 +6,39 @@
  * values or text-[Npx]. Text colors are at least 4.5:1 on every surface.
  */
 @theme {
-  /* Surfaces, darkest to lightest */
-  --color-canvas: #08090a;          /* page background */
-  --color-surface: #0c0e12;         /* panels, sidebars */
-  --color-raised: #12151c;          /* cards, inputs, hover */
-  --color-overlay: #1a1e26;         /* menus, pressed states */
-  --color-selected: #1e293b;        /* active nav item, selected row */
+  /* Surfaces, warm obsidian stone darkest to lightest */
+  --color-canvas: #090908;          /* page background */
+  --color-surface: #0f0f0d;         /* panels, sidebars */
+  --color-raised: #161513;          /* cards, inputs, hover */
+  --color-overlay: #1e1d1a;         /* menus, pressed states */
+  --color-selected: #262420;        /* active nav item, selected row */
 
   /* Borders and dividers (decoration only, never text) */
-  --color-line-subtle: #161922;
-  --color-line: #1a1e26;
-  --color-line-strong: #1e293b;
+  --color-line-subtle: #181715;
+  --color-line: #22201d;
+  --color-line-strong: #2e2c27;
 
   /* Text */
-  --color-fg-strong: #f8fafc;       /* headings */
-  --color-fg: #e2e5ea;              /* body */
-  --color-fg-soft: #cbd5e1;
-  --color-fg-muted: #94a3b8;        /* secondary, 7:1 */
-  --color-fg-subtle: #7d8799;       /* hints, placeholders, 5:1 */
+  --color-fg-strong: #f5f2eb;       /* headings */
+  --color-fg: #e6e2d8;              /* body */
+  --color-fg-soft: #cdc8be;
+  --color-fg-muted: #9c968c;        /* secondary */
+  --color-fg-subtle: #8d887f;       /* hints, placeholders (>=4.5:1 on surfaces) */
 
   /* Accent and status */
-  --color-accent: #3b82f6;
-  --color-accent-fg: #60a5fa;       /* accent used as text */
-  --color-accent-strong: #2563eb;   /* primary button */
-  --color-accent-hover: #1d4ed8;    /* primary button hover */
-  --color-info: #38bdf8;
-  --color-info-strong: #0284c7;
-  --color-success: #10b981;
-  --color-success-fg: #34d399;
-  --color-warning: #f59e0b;
-  --color-warning-fg: #fbbf24;
-  --color-danger: #ef4444;
-  --color-danger-fg: #f87171;
-  --color-ai: #a78bfa;              /* architecture / generation */
+  --color-accent: #d6b887;
+  --color-accent-fg: #e6cca0;       /* accent used as text */
+  --color-accent-strong: #7a5c30;   /* primary button */
+  --color-accent-hover: #8f6d3a;    /* primary button hover */
+  --color-info: #d8d2c5;
+  --color-info-strong: #33302b;
+  --color-success: #286646;
+  --color-success-fg: #84cca4;
+  --color-warning: #c88a3e;
+  --color-warning-fg: #e4ad67;
+  --color-danger: #c9564c;
+  --color-danger-fg: #ea857c;
+  --color-ai: #dec296;              /* architecture / generation */
 
   /* Code syntax (editor and code blocks) */
   --color-syntax-keyword: #bb9af7;
@@ -60,10 +60,10 @@
   --text-xl: 20px;
   --text-xl--line-height: 28px;
 
-  /* Corners: controls (buttons, inputs, chips), panels (cards), dialogs */
-  --radius-control: 6px;
-  --radius-panel: 10px;
-  --radius-dialog: 14px;
+  /* Corners: crisp architectural edges */
+  --radius-control: 4px;
+  --radius-panel: 6px;
+  --radius-dialog: 8px;
 
   /* Elevation: panels sit flat; only floating things (dialogs, popovers, toasts) are raised */
   --shadow-raised: 0 16px 40px -12px rgb(0 0 0 / 0.7), 0 2px 8px -2px rgb(0 0 0 / 0.5);
@@ -80,7 +80,7 @@
 }
 
 /* Keyboard focus: one visible ring everywhere (inputs keep their focus border) */
-:focus-visible {
+:focus-visible:not(input):not(textarea):not(select) {
   outline: 2px solid var(--color-accent-fg);
   outline-offset: 2px;
 }
@@ -176,8 +176,8 @@ body::before {
 
 /* Selection color */
 ::selection {
-  background: rgba(59, 130, 246, 0.25);
-  color: #e2e8f0;
+  background: rgba(201, 166, 107, 0.24);
+  color: #f3f0e8;
 }
 
 /* Reduced motion: stop decorative animation (pulses, fades, slides) and transitions.

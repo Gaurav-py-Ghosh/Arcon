@@ -1156,7 +1156,7 @@ function WhyImproved() {
 export function JuryEvaluationTab() {
   return (
     <div className="space-y-10 animate-fade-in pb-12">
-      <div className="rounded-panel bg-gradient-to-br from-raised via-surface to-canvas border border-line-strong p-6 md:p-8 space-y-3">
+      <div className="rounded-panel bg-surface border border-line-strong p-6 md:p-8 space-y-3">
         <span className="px-2.5 py-0.5 rounded-full bg-info-strong/20 border border-info-strong/40 text-info text-xs font-mono font-bold tracking-wide">
           ARCGEN · BIAS JURY
         </span>

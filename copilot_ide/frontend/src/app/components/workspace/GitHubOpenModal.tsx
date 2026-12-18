@@ -260,7 +260,7 @@ export default function GitHubOpenModal({
             <button
               type="submit"
               disabled={loading || !repoUrl.trim()}
-              className="px-5 py-2 rounded-control bg-gradient-to-r from-blue-600 to-cyan-600 hover:from-blue-500 hover:to-cyan-500 text-white font-mono text-xs font-semibold transition-all cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
+              className="px-5 py-2 rounded-control bg-fg-strong hover:bg-fg text-canvas font-mono text-xs font-semibold transition-all cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
             >
               {loading ? (
                 <>

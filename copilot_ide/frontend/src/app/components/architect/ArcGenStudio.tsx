@@ -648,10 +648,10 @@ export function ArcGenStudio({ apiBase, onOpenInIDE, initialView, syncUrl = fals
       case "Latency Budget": return "text-warning border-warning/40 bg-warning/10";
       case "Data Consistency Model": return "text-danger border-danger/40 bg-danger/10";
       case "Availability / Fault Tolerance": return "text-success border-success/40 bg-success/10";
-      case "Security / Compliance": return "text-[#a855f7] border-[#a855f7]/40 bg-[#a855f7]/10";
-      case "Deployment Target": return "text-[#06b6d4] border-[#06b6d4]/40 bg-[#06b6d4]/10";
-      case "Cost Constraint": return "text-[#84cc16] border-[#84cc16]/40 bg-[#84cc16]/10";
-      default: return "text-fg-muted border-[#94a3b8]/40 bg-[#94a3b8]/10";
+      case "Security / Compliance": return "text-accent-fg border-accent/35 bg-accent/10";
+      case "Deployment Target": return "text-fg-soft border-line-strong bg-raised";
+      case "Cost Constraint": return "text-warning-fg border-warning/35 bg-warning/10";
+      default: return "text-fg-muted border-line-strong bg-raised";
     }
   };
 
@@ -665,29 +665,19 @@ export function ArcGenStudio({ apiBase, onOpenInIDE, initialView, syncUrl = fals
         onClose={() => setLlmModalOpen(false)}
       />
 
-      {/* ── TOP HEADER BANNER ────────────────────────────────────────── */}
-      <div className="border-b border-line-strong bg-surface px-6 py-3 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="w-8 h-8 rounded-panel bg-gradient-to-br from-info-strong to-accent-strong flex items-center justify-center border border-info/30">
-            <svg className="w-4 h-4 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" />
-            </svg>
-          </div>
-          <div>
-            <h1 className="text-base font-semibold text-fg-strong tracking-tight">Architect Studio</h1>
-            <p className="text-xs text-fg-muted">
-              Design system architecture, tradeoffs, and conformance rules from requirements.
-            </p>
-          </div>
+      {/* ── TOP SUB-BAR ──────────────────────────────────────────────── */}
+      <div className="border-b border-line-subtle bg-surface/60 px-6 flex flex-wrap items-center justify-between gap-4">
+        <div className="py-3">
+          <h1 className="text-sm font-medium text-fg-strong tracking-tight">Architect</h1>
         </div>
 
-        {/* Mode Switcher Tabs */}
-        <div className="flex items-center bg-raised border border-line-strong rounded-panel p-1 gap-1">
+        {/* Unboxed underline Mode Switcher */}
+        <div className="flex items-center gap-1">
           <button
             onClick={() => setStudioMode('elicitation')}
-            className={`px-3 py-1.5 rounded-control text-xs font-medium transition-all cursor-pointer ${
+            className={`px-3 py-3 text-xs transition-colors cursor-pointer relative ${
               studioMode === 'elicitation'
-                ? 'bg-selected text-info font-semibold border border-info/30'
+                ? 'text-fg-strong font-medium after:absolute after:inset-x-3 after:bottom-0 after:h-[1.5px] after:bg-accent-fg'
                 : 'text-fg-muted hover:text-fg-strong'
             }`}
           >
@@ -695,9 +685,9 @@ export function ArcGenStudio({ apiBase, onOpenInIDE, initialView, syncUrl = fals
           </button>
           <button
             onClick={() => setStudioMode('direct_srs')}
-            className={`px-3 py-1.5 rounded-control text-xs font-medium transition-all cursor-pointer ${
+            className={`px-3 py-3 text-xs transition-colors cursor-pointer relative ${
               studioMode === 'direct_srs'
-                ? 'bg-selected text-info font-semibold border border-info/30'
+                ? 'text-fg-strong font-medium after:absolute after:inset-x-3 after:bottom-0 after:h-[1.5px] after:bg-accent-fg'
                 : 'text-fg-muted hover:text-fg-strong'
             }`}
           >
@@ -705,9 +695,9 @@ export function ArcGenStudio({ apiBase, onOpenInIDE, initialView, syncUrl = fals
           </button>
           <button
             onClick={() => setStudioMode('patterns_catalog')}
-            className={`px-3 py-1.5 rounded-control text-xs font-medium transition-all cursor-pointer ${
+            className={`px-3 py-3 text-xs transition-colors cursor-pointer relative ${
               studioMode === 'patterns_catalog'
-                ? 'bg-selected text-info font-semibold border border-info/30'
+                ? 'text-fg-strong font-medium after:absolute after:inset-x-3 after:bottom-0 after:h-[1.5px] after:bg-accent-fg'
                 : 'text-fg-muted hover:text-fg-strong'
             }`}
           >
@@ -716,9 +706,9 @@ export function ArcGenStudio({ apiBase, onOpenInIDE, initialView, syncUrl = fals
           {(showEvalTabs || studioMode === 'qualitative_analysis') && (
             <button
               onClick={() => setStudioMode('qualitative_analysis')}
-              className={`px-3 py-1.5 rounded-control text-xs font-medium transition-all cursor-pointer ${
+              className={`px-3 py-3 text-xs transition-colors cursor-pointer relative ${
                 studioMode === 'qualitative_analysis'
-                  ? 'bg-selected text-info font-semibold border border-info/30'
+                  ? 'text-fg-strong font-medium after:absolute after:inset-x-3 after:bottom-0 after:h-[1.5px] after:bg-accent-fg'
                   : 'text-fg-muted hover:text-fg-strong'
               }`}
             >
@@ -727,15 +717,15 @@ export function ArcGenStudio({ apiBase, onOpenInIDE, initialView, syncUrl = fals
           )}
         </div>
 
-        {/* ⚙ Models button */}
+        {/* Quiet Models button */}
         <button
           type="button"
           onClick={() => setLlmModalOpen(true)}
           title="Models & API settings"
-          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-control border border-line-strong text-xs text-fg-soft hover:text-fg-strong hover:border-info/40 cursor-pointer transition-colors"
+          className="flex items-center gap-1.5 px-2 py-1 text-xs font-mono text-fg-muted hover:text-fg-strong cursor-pointer transition-colors"
         >
-          <span className="text-sm">⚙</span>
-          <span className="hidden sm:inline font-mono">Models</span>
+          <span>⚙</span>
+          <span className="hidden sm:inline">Models</span>
         </button>
       </div>
 
@@ -883,7 +873,7 @@ export function ArcGenStudio({ apiBase, onOpenInIDE, initialView, syncUrl = fals
                       <button
                         onClick={handleStartElicitation}
                         disabled={isEliciting || !prompt.trim()}
-                        className="flex-1 py-2 px-3 rounded-control bg-info-strong text-white text-xs font-semibold hover:brightness-110 transition-all flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        className="flex-1 py-2 px-3 rounded-control bg-raised hover:bg-overlay text-fg-strong border border-line-strong text-xs font-semibold transition-all flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
                       >
                         {isEliciting ? "Extracting Drivers..." : "Re-prompt ASR (Start New Interview)"}
                       </button>
@@ -906,7 +896,7 @@ export function ArcGenStudio({ apiBase, onOpenInIDE, initialView, syncUrl = fals
                     <button
                       onClick={handleStartElicitation}
                       disabled={isEliciting || !prompt.trim()}
-                      className="mt-2 w-full py-2.5 px-4 rounded-control bg-gradient-to-r from-info-strong to-accent-strong text-white text-xs font-semibold hover:brightness-110 transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                      className="mt-2 w-full py-2.5 px-4 rounded-control bg-raised hover:bg-overlay text-fg-strong border border-line-strong text-xs font-semibold transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
                     >
                       {isEliciting ? "Extracting Drivers..." : "Start Interactive ASR Elicitation (Phase A)"}
                     </button>
@@ -916,7 +906,7 @@ export function ArcGenStudio({ apiBase, onOpenInIDE, initialView, syncUrl = fals
                     <button
                       onClick={handleGenerateArchitecture}
                       disabled={isGenerating || (!prompt.trim() && !sessionId)}
-                      className="mt-2 w-full py-2.5 px-4 rounded-control bg-success text-white text-xs font-semibold hover:brightness-110 transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                      className="mt-2 w-full py-2.5 px-4 rounded-control bg-fg-strong hover:bg-fg text-canvas text-xs font-semibold transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
                     >
                       {isGenerating
                         ? "Running ArcGen + ADK Jury..."
@@ -957,7 +947,7 @@ export function ArcGenStudio({ apiBase, onOpenInIDE, initialView, syncUrl = fals
                   <button
                     onClick={handleGenerateArchitecture}
                     disabled={isGenerating || !srsText.trim()}
-                    className="mt-2 w-full py-2.5 px-4 rounded-control bg-success text-white text-xs font-semibold hover:brightness-110 transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                    className="mt-2 w-full py-2.5 px-4 rounded-control bg-fg-strong hover:bg-fg text-canvas text-xs font-semibold transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
                   >
                     {isGenerating
                       ? "Running ArcGen + ADK Jury..."
@@ -987,7 +977,7 @@ export function ArcGenStudio({ apiBase, onOpenInIDE, initialView, syncUrl = fals
                   <div className="w-full h-2 rounded-full bg-selected overflow-hidden">
                     <div
                       className={`h-full transition-all duration-500 rounded-full ${
-                        readyToGenerate || asrSummary.coverage_ratio >= 0.85 ? 'bg-gradient-to-r from-success to-success-fg' : 'bg-gradient-to-r from-info-strong to-info'
+                        readyToGenerate || asrSummary.coverage_ratio >= 0.85 ? 'bg-success-fg' : 'bg-accent'
                       }`}
                       style={{ width: `${Math.min(100, asrSummary.coverage_percentage)}%` }}
                     />
@@ -1038,7 +1028,7 @@ export function ArcGenStudio({ apiBase, onOpenInIDE, initialView, syncUrl = fals
                   <button
                     onClick={handleGenerateArchitecture}
                     disabled={isGenerating || isEliciting}
-                    className="shrink-0 py-2 px-3 rounded-control bg-success hover:brightness-110 text-white text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
+                    className="shrink-0 py-2 px-3 rounded-control bg-fg-strong hover:bg-fg text-canvas text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
                   >
                     {isGenerating ? "Synthesizing..." : <><Glyph name="zap" /> Generate now</>}
                   </button>
@@ -1274,7 +1264,7 @@ export function ArcGenStudio({ apiBase, onOpenInIDE, initialView, syncUrl = fals
                       <button
                         onClick={handleBootstrapWorkspace}
                         disabled={bootstrappingIde}
-                        className="px-3 py-1.5 rounded-control bg-gradient-to-r from-info-strong to-accent-strong disabled:opacity-60 text-white text-xs font-mono font-semibold transition-all cursor-pointer flex items-center gap-1.5"
+                        className="px-3 py-1.5 rounded-control bg-fg-strong hover:bg-fg disabled:opacity-50 text-canvas text-xs font-mono font-semibold transition-all cursor-pointer flex items-center gap-1.5"
                       >
                         <span>{bootstrappingIde ? 'Bootstrapping...' : 'Bootstrap Workspace & Open IDE'}</span>
                       </button>

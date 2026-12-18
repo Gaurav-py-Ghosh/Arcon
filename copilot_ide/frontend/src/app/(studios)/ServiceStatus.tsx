@@ -1,5 +1,5 @@
 "use client";
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { API_BASE, EVALUATION_API_BASE } from '@/lib/api';
 import { healthLevel, serviceRows, type HealthLevel, type Probe, type ServiceRow } from '@/lib/serviceHealth';
 
@@ -44,6 +44,7 @@ export function ServiceStatus({ appVersion }: { appVersion: string }) {
     at: null,
   });
   const [checking, setChecking] = useState(false);
+  const popoverId = useId();
   const buttonRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
 
@@ -93,21 +94,21 @@ export function ServiceStatus({ appVersion }: { appVersion: string }) {
     <>
       <button
         ref={buttonRef}
-        popoverTarget="service-status"
+        popoverTarget={popoverId}
         title={`Services: ${label}`}
         aria-label={`Service status: ${label}`}
-        className={`flex items-center justify-center gap-1.5 border rounded-control text-xs font-mono cursor-pointer transition-colors ${
+        className={`flex items-center justify-center gap-1.5 rounded-control text-xs font-mono cursor-pointer transition-colors ${
           showWarningLabel
-            ? `px-2.5 py-1 ${BADGE[level]}`
-            : 'w-7 h-7 bg-surface border-line hover:border-line-strong text-fg-muted'
+            ? `px-2.5 py-1.5 border ${BADGE[level]}`
+            : 'w-9 h-9 sm:w-7 sm:h-7 hover:bg-raised text-fg-muted'
         }`}
       >
-        <span className={`w-2 h-2 rounded-full ${DOT[level]}`} />
+        <span className={`w-[7px] h-[7px] rounded-full ${DOT[level]}`} />
         {showWarningLabel && <span className="sr-only sm:not-sr-only">{label}</span>}
       </button>
       <div
         ref={popoverRef}
-        id="service-status"
+        id={popoverId}
         popover="auto"
         onToggle={onToggle}
         className="fixed inset-auto m-0 w-[min(360px,calc(100vw-16px))] rounded-panel border border-line-strong bg-surface p-0 text-fg-soft shadow-raised"
@@ -123,24 +124,29 @@ export function ServiceStatus({ appVersion }: { appVersion: string }) {
           </button>
         </div>
         <ul className="divide-y divide-line-subtle">
-          {rows.map(row => (
-            <li key={row.id} className="px-4 py-2 flex items-start gap-2.5">
-              <span className={`mt-1.5 w-2 h-2 rounded-full flex-shrink-0 ${ROW_STATE[row.state].dot}`} />
-              <div className="min-w-0 flex-1">
-                <div className="flex items-baseline justify-between gap-2">
-                  <span className="text-sm text-fg">
-                    {row.name} <span className="font-mono text-xs text-fg-subtle">:{row.port}</span>
-                  </span>
-                  <span className="text-xs font-mono text-fg-muted whitespace-nowrap">
-                    {ROW_STATE[row.state].text}
-                    {row.latencyMs !== undefined && ` · ${row.latencyMs} ms`}
-                    {row.version && ` · v${row.version.replace(/^v/, '')}`}
-                  </span>
+          {rows.map(row => {
+            const isOptionalOff = Boolean(row.optional && row.state === 'down');
+            const dotClass = isOptionalOff ? 'bg-fg-subtle' : ROW_STATE[row.state].dot;
+            const stateText = isOptionalOff ? 'Off (optional)' : ROW_STATE[row.state].text;
+            return (
+              <li key={row.id} className="px-4 py-2 flex items-start gap-2.5">
+                <span className={`mt-1.5 w-2 h-2 rounded-full flex-shrink-0 ${dotClass}`} />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="text-sm text-fg">
+                      {row.name} <span className="font-mono text-xs text-fg-subtle">:{row.port}</span>
+                    </span>
+                    <span className="text-xs font-mono text-fg-muted whitespace-nowrap">
+                      {stateText}
+                      {row.latencyMs !== undefined && ` · ${row.latencyMs} ms`}
+                      {row.version && ` · v${row.version.replace(/^v/, '')}`}
+                    </span>
+                  </div>
+                  {row.note && <p className="text-xs text-fg-subtle">{row.note}</p>}
                 </div>
-                {row.note && <p className="text-xs text-fg-subtle">{row.note}</p>}
-              </div>
-            </li>
-          ))}
+              </li>
+            );
+          })}
         </ul>
         <div className="px-4 py-2 border-t border-line text-xs text-fg-subtle flex justify-between">
           <span>Archon Copilot {appVersion}</span>

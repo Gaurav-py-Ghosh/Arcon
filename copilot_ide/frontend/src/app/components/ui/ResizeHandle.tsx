@@ -20,7 +20,7 @@ export function usePanelSize(key: string, { initial, min, max }: Limits) {
 // Literal class names so Tailwind generates them
 const TONES = {
   accent: 'hover:bg-accent/60 focus-visible:bg-accent/60 active:bg-accent/60',
-  conformance: 'hover:bg-[#e8ff00]/50 focus-visible:bg-[#e8ff00]/50 active:bg-[#e8ff00]/50',
+  conformance: 'hover:bg-accent/50 focus-visible:bg-accent/50 active:bg-accent/50',
 };
 
 /* -- Drag handle on one edge of a panel ------------------------------

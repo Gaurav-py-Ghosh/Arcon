@@ -36,6 +36,18 @@ from ..services.workspace_paths import (
 
 router = APIRouter(prefix="/api/workspace", tags=["workspace"])
 
+_HIDDEN_SECRET_FILES = {
+    ".DS_Store",
+    "Thumbs.db",
+    "id_rsa",
+    "id_rsa.pub",
+    "id_ed25519",
+    "id_ed25519.pub",
+    ".env",
+    ".env.local",
+}
+_HIDDEN_SUFFIXES = (".pyc", ".tmp", ".swp", ".pem", ".key")
+
 
 class OpenProjectRequest(BaseModel):
     path: str
@@ -332,7 +344,7 @@ def get_workspace_tree(subpath: str = ""):
                         if entry.name in IGNORED_DIRS or entry.name.startswith("."):
                             continue
                     elif entry.is_file(follow_symlinks=False):
-                        if entry.name in [".DS_Store", "Thumbs.db"] or entry.name.endswith((".pyc", ".tmp", ".swp")):
+                        if entry.name in _HIDDEN_SECRET_FILES or entry.name.endswith(_HIDDEN_SUFFIXES):
                             continue
 
                     full_path = Path(entry.path)
@@ -374,7 +386,7 @@ def get_all_workspace_files():
         for root, dirs, filenames in os.walk(active_root):
             dirs[:] = [d for d in dirs if d not in IGNORED_DIRS and not d.startswith(".")]
             for fn in filenames:
-                if fn in [".DS_Store", "Thumbs.db"] or fn.endswith((".pyc", ".tmp", ".swp")):
+                if fn in _HIDDEN_SECRET_FILES or fn.endswith(_HIDDEN_SUFFIXES):
                     continue
                 full_path = Path(root) / fn
                 rel_path = str(full_path.relative_to(active_root)).replace("\\", "/")

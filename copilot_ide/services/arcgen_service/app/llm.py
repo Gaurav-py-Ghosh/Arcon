@@ -317,36 +317,6 @@ class GroqClient(BaseLLMClient):
         self.endpoint = "https://api.groq.com/openai/v1/chat/completions"
         self.models_endpoint = "https://api.groq.com/openai/v1/models"
 
-
-class OpenAICompatibleClient(GroqClient):
-    """OpenAI-compatible client supporting LM Studio, vLLM, OpenAI, and OpenRouter without requiring keys locally."""
-
-    def __init__(
-        self,
-        base_url: str,
-        model: str,
-        api_key: Optional[str] = None,
-        provider_name: str = "openai_compat",
-    ):
-        clean_base = base_url.rstrip("/")
-        self.api_key = (api_key or "").strip()
-        self.model = model
-        self.active_model = model
-        self.provider_name = provider_name
-        self.endpoint = f"{clean_base}/chat/completions"
-        self.models_endpoint = f"{clean_base}/models"
-
-    def _next_fallback_model(self, current_model: str, exclude: Optional[set[str]] = None) -> Optional[str]:
-        return None
-
-    def is_available(self) -> bool:
-        try:
-            headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
-            r = requests.get(self.models_endpoint, headers=headers, timeout=5)
-            return r.status_code == 200
-        except Exception:
-            return False
-
     def is_available(self) -> bool:
         """Check if Groq API endpoint responds with the given credentials."""
         try:
@@ -660,6 +630,36 @@ class OpenAICompatibleClient(GroqClient):
         return data
 
 
+class OpenAICompatibleClient(GroqClient):
+    """OpenAI-compatible client supporting LM Studio, vLLM, OpenAI, and OpenRouter without requiring keys locally."""
+
+    def __init__(
+        self,
+        base_url: str,
+        model: str,
+        api_key: Optional[str] = None,
+        provider_name: str = "openai_compat",
+    ):
+        clean_base = base_url.rstrip("/")
+        self.api_key = (api_key or "").strip()
+        self.model = model
+        self.active_model = model
+        self.provider_name = provider_name
+        self.endpoint = f"{clean_base}/chat/completions"
+        self.models_endpoint = f"{clean_base}/models"
+
+    def _next_fallback_model(self, current_model: str, exclude: Optional[set[str]] = None) -> Optional[str]:
+        return None
+
+    def is_available(self) -> bool:
+        try:
+            headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
+            r = requests.get(self.models_endpoint, headers=headers, timeout=5)
+            return r.status_code == 200
+        except Exception:
+            return False
+
+
 class OllamaClient(BaseLLMClient):
     """Local or self-hosted Ollama client with structured JSON schema support."""
 
@@ -701,14 +701,28 @@ class OllamaClient(BaseLLMClient):
         if max_tokens is not None:
             options["num_predict"] = max_tokens
 
-        response = self.client.chat(
-            model=self.model,
-            messages=messages,
-            format="json",
-            options=options,
-        )
-
-        content = response["message"]["content"].strip()
+        try:
+            response = self.client.chat(
+                model=self.model,
+                messages=messages,
+                format="json",
+                options=options,
+            )
+            content = response["message"]["content"].strip()
+        except ImportError:
+            r = requests.post(
+                f"{self.host.rstrip('/')}/api/chat",
+                json={
+                    "model": self.model,
+                    "messages": messages,
+                    "format": "json",
+                    "stream": False,
+                    "options": options,
+                },
+                timeout=300,
+            )
+            r.raise_for_status()
+            content = (r.json().get("message", {}).get("content") or "").strip()
 
         data = safe_parse_json(content)
 
@@ -1064,6 +1078,12 @@ def get_llm_client(
             kind = spec["kind"]
             if kind == "omnikey" and spec["api_key"]:
                 return OmniKeyClient(api_key=spec["api_key"], base_url=spec["base_url"] or None, model=spec["model"])
+            if kind == "gemini" and spec["api_key"]:
+                return OmniKeyClient(
+                    api_key=spec["api_key"],
+                    base_url="https://generativelanguage.googleapis.com/v1beta",
+                    model=spec["model"],
+                )
             if kind == "groq" and spec["api_key"]:
                 return GroqClient(api_key=spec["api_key"], model=spec["model"])
             if kind == "ollama":

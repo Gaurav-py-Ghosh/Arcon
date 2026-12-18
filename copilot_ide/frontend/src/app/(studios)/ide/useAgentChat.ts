@@ -1,8 +1,10 @@
 "use client";
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
+import { useRouter } from 'next/navigation';
 import { detectTargetFilename } from '../../components/ui/markdown/CodeBlock';
 import { parseDiffBlocks } from '@/lib/diff';
 import { errorDetail } from '@/lib/api';
+import { applySlashSideEffects, resolveSlashInput } from '@/lib/slashCommands';
 import type { IdeProps } from './IdeContext';
 import type { IdeStore } from './useIdeStore';
 import type { EditorApi } from './useEditorActions';
@@ -18,6 +20,8 @@ const MODE_ORDER: PermissionMode[] = ['approval', 'auto_edit', 'full_auto'];
 
 /* -- Agent chat: context files, file suggestions, harness SSE, diff review & undo - */
 export function useAgentChat(ide: IdeProps & IdeStore & EditorApi & ProjectApi & TerminalApi) {
+  const router = useRouter();
+  const pendingPromptConsumedRef = useRef(false);
   const {
     activeTab,
     activeTabPath,
@@ -221,6 +225,17 @@ export function useAgentChat(ide: IdeProps & IdeStore & EditorApi & ProjectApi &
   const handleSendAgentMessage = async (customPrompt?: string) => {
     const textToSend = customPrompt || agentInput;
     if (!textToSend.trim() || agentLoading) return;
+
+    const trimmed = textToSend.trim();
+    if (trimmed.startsWith('/')) {
+      const action = resolveSlashInput(trimmed);
+      if (action && action.kind === 'navigate') {
+        applySlashSideEffects(action);
+        setAgentInput('');
+        router.push(action.href);
+        return;
+      }
+    }
 
     // Record exactly which files go with this message
     const context = [
@@ -542,6 +557,23 @@ export function useAgentChat(ide: IdeProps & IdeStore & EditorApi & ProjectApi &
     if (agentAbortRef.current === controller) agentAbortRef.current = null;
     setAgentLoading(false);
   };
+
+  // Consume a pending free-form prompt handed off from the Home "/" prompt bar
+  useEffect(() => {
+    if (pendingPromptConsumedRef.current || typeof window === 'undefined') return;
+    let pending: string | null = null;
+    try {
+      pending = window.sessionStorage.getItem('archon:pendingIdePrompt');
+      if (pending) window.sessionStorage.removeItem('archon:pendingIdePrompt');
+    } catch {
+      pending = null;
+    }
+    if (pending && pending.trim()) {
+      pendingPromptConsumedRef.current = true;
+      void handleSendAgentMessage(pending);
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   return {
     handleAddContextFile,

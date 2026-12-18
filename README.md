@@ -13,8 +13,8 @@ Archon generates software architectures from requirements, deterministically aud
 | Mode | Best For | Requirements | Starts At |
 |---|---|---|---|
 | **CLI & Interactive TUI** | Audits, scaffolding, terminal coding agent, CI gates | Python 3.10+ | Terminal (`archon`) |
-| **Native Single-Port Web Studio** | Lightweight local IDE + Architect + Conformance + Discord UI (zero Docker) | Python 3.10+ & Node 20+ | `http://127.0.0.1:8420` |
-| **Full Docker Compose Stack** | All microservices including hybrid RAG search & dedicated ArcGen container | Docker Compose | `http://localhost:3000` |
+| **Native Single-Port Web Studio** | Full local IDE + Architect + 5-Model Bias Jury + Conformance + Discord UI (zero Docker) | Python 3.10+ & Node 20+ | `http://127.0.0.1:8420/` |
+| **Full Docker Compose Stack** | All microservices including hybrid RAG search & dedicated ArcGen container | Docker Compose | `http://localhost:3000/` |
 
 > **Offline audits work out of the box** — no API key or LLM is needed for `archon check`, `archon self-check`, or `archon init`.
 
@@ -79,23 +79,16 @@ Inside the TUI:
 
 ### Option A — Single-Port Native Server (Zero Docker, Recommended for Local Dev)
 
-Build the static frontend once (output goes to `copilot_ide/frontend/out/`, which is gitignored):
-
-```bash
-cd copilot_ide/frontend
-npm ci
-npm run build:static
-cd ../..
-```
-
-Launch the single-port studio (serves UI + Orchestrator + Conformance + ArcGen + terminal on one port):
+After completing Section 1 (`pip install -r requirements.txt && pip install -e ".[runner]"`), launch the single-port studio directly from any project directory:
 
 ```bash
 archon ui
 ```
 
-- Opens **http://127.0.0.1:8420/ide/** (add `--no-open` to skip auto-opening a browser tab, or `--port <PORT>` to change the port).
-- Want live Next.js hot reload while editing frontend code? Run `archon ui --dev` instead (starts Next.js on `:3000` alongside the native API).
+- Opens **`http://127.0.0.1:8420/`** with everything running in-process on one port: **Home slash router**, **IDE**, **Architect + 5-seat Bias Jury** (works natively on Groq, OmniKey/Gemini, or local Ollama with zero extra containers), **Conformance**, **sandboxed auto-healing**, **Discord Gateway bridge**, and **PTY terminal**.
+- On the first run, if `copilot_ide/frontend/out/` has not been built yet and Node 20+ is installed, `archon ui` automatically builds the static frontend bundle for you (you can also prebuild or rebuild anytime with `cd copilot_ide/frontend && npm ci && npm run build:static`).
+- From the Home (`/`) prompt bar, type `/gen [requirements]` (Architect + Bias Jury), `/conf [path]` (Conformance), `/edit [file]` (Editor), `/discord` (Discord portal), or any coding prompt.
+- Add `--no-open` to skip opening a browser tab, `--port <PORT>` to change the port, or `archon ui --dev` for live Next.js hot reload on `:3000`.
 
 ---
 
@@ -128,6 +121,7 @@ archon runner --no-browser
 
 | Surface / Service | Native `archon ui` | Docker Compose | Purpose |
 |---|---|---|---|
+| **Home & Slash Router** | `http://127.0.0.1:8420/` | `http://localhost:3000/` | Interactive ASCII David sanctuary & `/gen`, `/conf`, `/edit`, `/discord` prompt bar |
 | **Code Editor (IDE)** | `http://127.0.0.1:8420/ide/` | `http://localhost:3000/ide` | File tree, CodeMirror editor, live agent, conformance sidebar, terminal (`Ctrl+\``) |
 | **Architect Studio** | `http://127.0.0.1:8420/architect/` | `http://localhost:3000/architect` | Guided design, spec-to-architecture synthesis, patterns, ATAM tradeoffs |
 | **Conformance Studio** | `http://127.0.0.1:8420/conformance/` | `http://localhost:3000/conformance` | Interactive dependency graph, layer drift, sandboxed auto-healing |
@@ -135,7 +129,7 @@ archon runner --no-browser
 | **Orchestrator API** | Built into `:8420` | `http://localhost:8000` | Central FastAPI gateway + conformance + platform config |
 | **RAG Service** | Lexical fallback built in | `http://localhost:8001` | Hybrid BM25 + ChromaDB + Cross-Encoder search |
 | **Ingestion Service** | SCIP fallback built in | `http://localhost:8002` | OpenAPI / Markdown / SCIP indexing |
-| **ArcGen Service** | Built into `:8420` | `http://localhost:8004` | Dedicated SRS-to-architecture service |
+| **ArcGen Service** | Built into `:8420` (incl. 5-seat Bias Jury) | `http://localhost:8004` | Dedicated SRS-to-architecture + multi-model Bias Jury service |
 | **Local PTY Runner** | Built into `:8420` | `http://127.0.0.1:7337` | Native host shell + OS keychain GitHub token bridge (`archon runner`) |
 
 > **IDE shortcuts:** `Ctrl+K` / `⌘K` Command Palette · `Ctrl+P` Quick Open File · `Ctrl+\`` Toggle Terminal · `Ctrl+S` Save · `Shift+Tab` Cycle Agent Permission Mode.
@@ -236,11 +230,9 @@ archon discord bridge
 # Architecture self-conformance check
 archon self-check
 
-# Python backend & CLI test suite
-pytest conformance/tests cli/tests/test_ci_heal.py cli/tests/test_tui.py \
-  cli/tests/test_platform_milestone1.py cli/tests/test_platform_milestone2.py \
-  cli/tests/test_platform_milestone3.py cli/tests/test_platform_milestone4.py \
-  cli/tests/test_discord_setup.py copilot_ide/services/ingestion_service/tests -q
+# Python backend, CLI & ArcGen test suites (works natively without Docker)
+pytest -q
+(cd copilot_ide/services/arcgen_service && pytest -q)
 
 # Frontend unit tests, typecheck & static export verification
 cd copilot_ide/frontend

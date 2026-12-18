@@ -24,6 +24,13 @@ function resolveServiceBase(configured: string | undefined, defaultPort: number)
   // If running locally on separate Next.js port (:3000), talk to per-service ports (:8000, :8003, :8004)
   if (isLoopback) {
     if (pagePort === '3000' || pagePort === '') {
+      if (defaultPort === 8003) {
+        const wantEval =
+          window.location.search.includes('eval=1') ||
+          window.location.pathname.startsWith('/evaluation') ||
+          window.location.pathname.startsWith('/ask');
+        return wantEval ? `http://127.0.0.1:${defaultPort}` : '';
+      }
       return `http://127.0.0.1:${defaultPort}`;
     }
     // Single-port native server (`archon ui`, e.g. :8420): Orchestrator + ArcGen share origin

@@ -197,8 +197,6 @@ function VSCodeAgentIDE(props: IdeProps) {
               Ln {cursorPos.line}, Col {cursorPos.col}
             </span>
           )}
-          <span>UTF-8</span>
-          <span>Spaces: 2</span>
         </div>
 
         <div className="flex items-center gap-4">
@@ -209,7 +207,7 @@ function VSCodeAgentIDE(props: IdeProps) {
               className={`cursor-pointer flex items-center gap-1 px-1.5 py-0.5 rounded transition-colors ${
                 liveConformance.violations === 0 && liveConformance.cycles === 0
                   ? 'text-success hover:bg-surface'
-                  : 'text-[#e8ff00] hover:bg-surface font-semibold'
+                  : 'text-accent-fg hover:bg-surface font-semibold'
               }`}
             >
               <span>

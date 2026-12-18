@@ -21,7 +21,7 @@ export function ExecutiveOverview({ onNavigateTab, onOpenJson }: ExecutiveOvervi
   return (
     <div className="space-y-8 animate-fade-in">
       {/* Hero Welcome Banner */}
-      <div className="relative overflow-hidden rounded-panel bg-gradient-to-br from-raised via-surface to-canvas border border-line-strong p-6 md:p-8">
+      <div className="relative overflow-hidden rounded-panel bg-surface border border-line-strong p-6 md:p-8">
         <div className="absolute top-0 right-0 w-96 h-96 bg-accent/5 rounded-full blur-3xl pointer-events-none" />
         <div className="absolute -bottom-10 -left-10 w-80 h-80 bg-success/5 rounded-full blur-3xl pointer-events-none" />
         

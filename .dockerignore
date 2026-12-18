@@ -18,3 +18,9 @@ copilot_ide/services/orchestrator_service/.venv
 kube-pred/.venv*
 experiments/
 generation/
+.archon
+.env
+.env.*
+id_rsa*
+.taste-skill
+copilot_ide/frontend/out

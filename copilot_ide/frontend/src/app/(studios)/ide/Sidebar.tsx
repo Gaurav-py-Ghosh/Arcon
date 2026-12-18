@@ -241,7 +241,7 @@ export function Sidebar() {
             title="Conformance Violations (Right Panel)" aria-label="Conformance Violations (Right Panel)"
             className={`w-8 h-8 rounded-control flex items-center justify-center transition-all cursor-pointer ${
               activeActivity === 'diagnostics' || rightPanelTab === 'conformance'
-                ? 'bg-raised text-[#e8ff00] border border-[#e8ff00]/40 shadow-[0_0_12px_rgba(232,255,0,0.15)]'
+                ? 'bg-raised text-accent-fg border border-accent/35'
                 : 'text-fg-subtle hover:text-fg-soft hover:bg-surface'
             }`}
           >

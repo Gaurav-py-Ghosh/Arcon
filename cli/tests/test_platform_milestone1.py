@@ -263,12 +263,100 @@ class TestModelsCliAndUnifiedUiServer(unittest.TestCase):
                     self.assertEqual(r_arc.status_code, 200)
 
                     r_root = client.get("/", follow_redirects=False)
-                    self.assertEqual(r_root.status_code, 307)
-                    self.assertEqual(r_root.headers.get("location"), "/ide/")
+                    self.assertEqual(r_root.status_code, 200)
+                    self.assertIn("html", r_root.text.lower())
 
                     r_ide = client.get("/ide/")
                     self.assertEqual(r_ide.status_code, 200)
                     self.assertIn("html", r_ide.text.lower())
+
+    def test_arcgen_llm_clients_implement_generate_json(self):
+        from cli.ui_server import _ensure_import_paths
+
+        _ensure_import_paths()
+        from services.arcgen_service.app.llm import (
+            BaseLLMClient,
+            GroqClient,
+            OllamaClient,
+            OmniKeyClient,
+            OpenAICompatibleClient,
+            ResilientLLMClient,
+        )
+
+        g = GroqClient(api_key="gsk_test_key", model="llama-3.1-8b-instant")
+        oc = OpenAICompatibleClient("http://127.0.0.1:1234/v1", "local-m")
+        ok = OmniKeyClient(api_key="ok_test_key")
+        ol = OllamaClient(model="qwen2.5-coder:7b")
+        res = ResilientLLMClient([g, ol])
+
+        for c in (g, oc, ok, ol, res):
+            self.assertIsNot(type(c).generate_json, BaseLLMClient.generate_json)
+            self.assertIsNot(type(c).is_available, BaseLLMClient.is_available)
+
+        self.assertTrue(g.supports_tools())
+        self.assertTrue(oc.supports_tools())
+        self.assertIsNone(oc._next_fallback_model("local-m"))
+        self.assertIsNotNone(g._next_fallback_model("nonexistent-model"))
+
+    def test_native_jury_runs_end_to_end_without_docker(self):
+        import json
+        from unittest.mock import patch
+
+        from cli.ui_server import _ensure_import_paths
+
+        _ensure_import_paths()
+        from services.arcgen_service.app.jury.case import normalization_case
+        from services.arcgen_service.app.jury.models import JurorSpec, load_rubric
+        from services.arcgen_service.app.jury.panel import AdkJuryPanel
+        from services.arcgen_service.app.schemas.requirements import (
+            NormalizedRequirement,
+            RequirementType,
+            SRSDocument,
+        )
+
+        raw = "Users place orders.\nHandle 200 rps."
+        srs = SRSDocument(
+            project_name="Orders",
+            functional_requirements=[NormalizedRequirement(req_id="FR-001", raw_text="Place orders", req_type=RequirementType.FUNCTIONAL)],
+            asrs=[NormalizedRequirement(req_id="ASR-001", raw_text="200 rps", req_type=RequirementType.ARCHITECTURALLY_SIGNIFICANT)],
+        )
+        rubric = load_rubric()
+        cp = rubric.checkpoints["normalization"]
+        case = normalization_case(raw, srs, cp, seed=1)
+        seats = [
+            ("Juror 1", JurorSpec(model="openai/gpt-oss-20b", family="openai", provider="groq", fmt="json"), case),
+            ("Juror 2", JurorSpec(model="llama-3.3-70b-versatile", family="llama", provider="groq", fmt="json"), case),
+        ]
+        panel = AdkJuryPanel(rubric=rubric, is_cloud=True, api_keys={"groq": "gsk_test"})
+
+        class _Resp:
+            status_code = 200
+            text = ""
+
+            def json(self):
+                return {
+                    "choices": [{
+                        "message": {
+                            "content": json.dumps({
+                                "answers": [
+                                    {"item": "N1", "verdict": "yes", "cite": [], "reason": "ok"},
+                                    {"item": "N2", "verdict": "yes", "cite": [], "reason": "ok"},
+                                    {"item": "N3", "verdict": "yes", "cite": [], "reason": "ok"},
+                                ]
+                            })
+                        }
+                    }]
+                }
+
+        emitted = []
+        with patch("services.arcgen_service.app.jury.panel.HAS_GOOGLE_ADK", False), \
+             patch("services.arcgen_service.app.jury.panel.InMemoryRunner", None), \
+             patch("services.arcgen_service.app.jury.panel.requests.post", return_value=_Resp()):
+            verdicts = panel.judge("normalization", seats, lambda v: emitted.append(v))
+
+        self.assertEqual(len(verdicts), 2)
+        self.assertTrue(all(v.ok for v in verdicts))
+        self.assertEqual(len(emitted), 2)
 
 
 if __name__ == "__main__":

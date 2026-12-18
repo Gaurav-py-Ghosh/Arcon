@@ -455,7 +455,7 @@ export function ArchitectureDiagramViewer({
           {((viewMode === 'mermaid' && mermaidSvg) || (viewMode === 'plantuml' && pumlUrl)) && (
             <button
               onClick={handleExportSvg}
-              className="px-2.5 py-1 rounded-control bg-info-strong hover:bg-[#0369a1] text-white text-xs cursor-pointer transition-all font-semibold"
+              className="px-2.5 py-1 rounded-control bg-fg-strong hover:bg-fg text-canvas text-xs cursor-pointer transition-all font-semibold"
             >
               {viewMode === 'plantuml' ? 'Open High-Res' : 'Export SVG'}
             </button>
@@ -471,7 +471,7 @@ export function ArchitectureDiagramViewer({
         onMouseUp={handleMouseUp}
         onMouseLeave={handleMouseUp}
         style={{
-          backgroundImage: 'radial-gradient(#1e293b 1px, transparent 1px)',
+          backgroundImage: 'radial-gradient(#262420 1px, transparent 1px)',
           backgroundSize: '24px 24px',
         }}
       >

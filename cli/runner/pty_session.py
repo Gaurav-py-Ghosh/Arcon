@@ -107,6 +107,12 @@ class _PosixPty:
 
         pid, fd = pty.fork()
         if pid == 0:  # child: become the shell
+            import signal
+            for sig in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM, signal.SIGPIPE):
+                try:
+                    signal.signal(sig, signal.SIG_DFL)
+                except (OSError, ValueError):
+                    pass
             try:
                 os.chdir(cwd)
                 os.execvpe(argv[0], argv, env)
@@ -144,12 +150,28 @@ class _PosixPty:
 
     def close(self) -> None:
         import signal
+        import time
 
-        try:
-            os.kill(self.pid, signal.SIGHUP)
-        except ProcessLookupError:
-            pass
         try:
             os.close(self._fd)
         except OSError:
             pass
+        try:
+            os.kill(self.pid, signal.SIGHUP)
+        except ProcessLookupError:
+            pass
+        if self._status is None:
+            for _ in range(15):
+                try:
+                    waited_pid, status = os.waitpid(self.pid, os.WNOHANG)
+                    if waited_pid == self.pid:
+                        self._status = os.waitstatus_to_exitcode(status)
+                        return
+                except ChildProcessError:
+                    return
+                time.sleep(0.02)
+            try:
+                os.kill(self.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                return
+            self.wait()

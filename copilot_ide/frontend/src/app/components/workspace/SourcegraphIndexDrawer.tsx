@@ -188,7 +188,7 @@ export default function SourcegraphIndexDrawer({
               </div>
               <button
                 onClick={handleStartIndexing}
-                className="px-6 py-2.5 rounded-control bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white font-mono text-xs font-semibold shadow-cyan-900/30 transition-all cursor-pointer flex items-center gap-2"
+                className="px-6 py-2.5 rounded-control bg-fg-strong hover:bg-fg text-canvas font-mono text-xs font-semibold transition-all cursor-pointer flex items-center gap-2"
               >
                 <span><Glyph name="zap" /> Start 1-Click Codebase Indexing</span>
               </button>
@@ -267,7 +267,7 @@ export default function SourcegraphIndexDrawer({
 
               {/* View Knowledge Graph CTA */}
               {onOpenGraph && (
-                <div className="p-3.5 rounded-panel bg-gradient-to-r from-cyan-950/40 to-indigo-950/40 border border-cyan-700/40 flex items-center justify-between">
+                <div className="p-3.5 rounded-panel bg-raised border border-line-strong flex items-center justify-between">
                   <div>
                     <h5 className="text-xs font-semibold text-white">Interactive Knowledge Graph Ready</h5>
                     <p className="text-xs text-slate-300">

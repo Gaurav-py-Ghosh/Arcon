@@ -5,10 +5,15 @@ from conformance.extraction import extract_project_dependencies
 from conformance.graph import build_dependency_graph
 
 def generate_interactive_html(
-    G: nx.DiGraph, 
-    output_file: str = "dependency_graph.html", 
+    G: nx.DiGraph,
+    output_file: str = "dependency_graph.html",
     mapping: dict = None,
-    violations: list = None
+    violations: list = None,
+    score: float = None,
+    total_edges_checked: int = None,
+    project_name: str = None,
+    target_dir: str = None,
+    quiet: bool = False,
 ):
     """
     Takes a NetworkX graph and generates a standalone interactive HTML file.
@@ -18,13 +23,15 @@ def generate_interactive_html(
     nodes = []
     edges = []
 
-    # Pre-defined layer colors (Infrastructure is now Teal, freeing Red for Violations)
+    # Pre-defined layer colors (warm obsidian/stone-friendly high-contrast tones)
     LAYER_COLORS = {
-        "Presentation": "#3498db",  # Blue
-        "Domain": "#2ecc71",        # Green
-        "Application": "#9b59b6",   # Purple
-        "Infrastructure": "#1abc9c",# Teal
-        "unclassified": "#95a5a6",  # Grey
+        "Presentation": "#dfc08a",
+        "Domain": "#6fb38a",
+        "Application": "#8fb3b0",
+        "Infrastructure": "#b89b72",
+        "CompositionRoot": "#e4e0d8",
+        "Observability": "#8fb3b0",
+        "unclassified": "#78756e",
     }
 
     TYPE_STYLE = {
@@ -134,7 +141,10 @@ def generate_interactive_html(
     external_count = sum(1 for _, d in G.nodes(data=True) if d.get("node_type") == "external")
 
     # Build the dynamic legend HTML
-    legend_html = "<h3>Archon Reality Graph</h3>"
+    legend_title = project_name or "Archon Reality Graph"
+    legend_html = f"<h3>{legend_title}</h3>"
+    if target_dir:
+        legend_html += f"<div style='font-size:11px;color:#989389;margin-bottom:8px;word-break:break-all;'>{os.path.basename(os.path.abspath(target_dir))}</div>"
     
     if violations:
         legend_html += f"""
@@ -176,6 +186,54 @@ def generate_interactive_html(
         </div>
     """
 
+    violation_items_js = []
+    if violations:
+        for v in violations:
+            s = getattr(v, "source_module", None) or (v.get("source_module") if isinstance(v, dict) else "")
+            t = getattr(v, "target_module", None) or (v.get("target_module") if isinstance(v, dict) else "")
+            s_l = getattr(v, "source_layer", None) or (v.get("source_layer") if isinstance(v, dict) else "Source")
+            t_l = getattr(v, "target_layer", None) or (v.get("target_layer") if isinstance(v, dict) else "Target")
+            line_no = getattr(v, "line_number", None) if not isinstance(v, dict) else v.get("line_number")
+            snippet = getattr(v, "code_snippet", None) if not isinstance(v, dict) else v.get("code_snippet")
+            reason = getattr(v, "reason", None) or (v.get("reason") if isinstance(v, dict) else "Architectural violation")
+            exp = getattr(v, "explanation", None) or (v.get("explanation") if isinstance(v, dict) else None) or reason
+            rem = getattr(v, "remediation", None) or (v.get("remediation") if isinstance(v, dict) else None) or "Decouple modules through an intermediary service."
+            violation_items_js.append({
+                "source": s,
+                "target": t,
+                "source_layer": s_l,
+                "target_layer": t_l,
+                "line_number": line_no,
+                "code_snippet": snippet,
+                "explanation": exp,
+                "remediation": rem,
+            })
+    violations_panel_json = json.dumps(violation_items_js)
+
+    kpi_panel_html = ""
+    if score is not None:
+        v_count = len(violation_items_js)
+        score_col = "#7bc29d" if score >= 80 else ("#e4ad67" if score >= 50 else "#e88278")
+        checked_str = f"{total_edges_checked}" if total_edges_checked is not None else "—"
+        kpi_panel_html = f"""
+        <div id="kpi-panel">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;">
+                <div>
+                    <div style="font-size:11px;color:#989389;text-transform:uppercase;letter-spacing:0.06em;">Health Score</div>
+                    <div style="font-size:24px;font-weight:700;color:{score_col};line-height:1.2;">{score:.1f}%</div>
+                </div>
+                <div style="text-align:right;font-size:12px;color:#ccc7bd;">
+                    <div>Checked: <b>{checked_str}</b></div>
+                    <div>Violations: <b style="color:{'#7bc29d' if v_count == 0 else '#e88278'};">{v_count}</b></div>
+                </div>
+            </div>
+            <details {'open' if v_count > 0 else ''} style="margin-top:10px;border-top:1px solid #262521;padding-top:8px;">
+                <summary style="cursor:pointer;font-size:12px;color:#e4e0d7;user-select:none;">Violations Drawer ({v_count})</summary>
+                <div id="violations-drawer-list" style="margin-top:8px;max-height:260px;overflow-y:auto;"></div>
+            </details>
+        </div>
+        """
+
     html_content = f"""
     <!DOCTYPE html>
     <html>
@@ -185,9 +243,9 @@ def generate_interactive_html(
         <style type="text/css">
             body {{
                 margin: 0; padding: 0;
-                background-color: #1e1e1e;
-                color: white;
-                font-family: 'Segoe UI', sans-serif;
+                background-color: #0b0b0a;
+                color: #e4e0d7;
+                font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
             }}
             #mynetwork {{
                 width: 100vw;
@@ -196,16 +254,47 @@ def generate_interactive_html(
             #legend {{
                 position: absolute;
                 top: 15px; left: 15px;
-                background: rgba(0,0,0,0.75);
+                background: rgba(20, 20, 18, 0.88);
                 padding: 14px 18px;
-                border-radius: 10px;
-                border: 1px solid #444;
+                border-radius: 8px;
+                border: 1px solid #262521;
                 z-index: 10;
                 min-width: 220px;
+                max-width: 280px;
+                backdrop-filter: blur(8px);
             }}
-            #legend h3 {{ margin: 0 0 5px 0; font-size: 16px; }}
+            #legend h3 {{ margin: 0 0 5px 0; font-size: 15px; color: #f3f0e8; }}
             .legend-item {{ display: flex; align-items: center; margin: 6px 0; font-size: 13px; }}
-            .legend-dot {{ width: 14px; height: 14px; border-radius: 50%; margin-right: 10px; flex-shrink: 0; }}
+            .legend-dot {{ width: 12px; height: 12px; border-radius: 50%; margin-right: 10px; flex-shrink: 0; }}
+            #kpi-panel {{
+                position: absolute;
+                top: 15px; right: 15px;
+                background: rgba(20, 20, 18, 0.88);
+                padding: 14px 16px;
+                border-radius: 8px;
+                border: 1px solid #262521;
+                z-index: 10;
+                width: 300px;
+                max-width: calc(100vw - 32px);
+                backdrop-filter: blur(8px);
+            }}
+            .drawer-item {{
+                width: 100%;
+                text-align: left;
+                background: #161614;
+                border: 1px solid #262521;
+                color: #e4e0d7;
+                padding: 7px 9px;
+                border-radius: 6px;
+                margin-bottom: 6px;
+                cursor: pointer;
+                font-size: 12px;
+                line-height: 1.35;
+            }}
+            .drawer-item:hover {{
+                border-color: #d4655a;
+                background: #1d1d1a;
+            }}
 
             /* Superimposed XAI Modal Popup */
             #violation-modal-backdrop {{
@@ -274,6 +363,7 @@ def generate_interactive_html(
         <div id="legend">
             {legend_html}
         </div>
+        {kpi_panel_html}
         <div id="mynetwork"></div>
 
         <!-- Superimposed Modal Dialog on Graph -->
@@ -374,6 +464,26 @@ def generate_interactive_html(
                 return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
             }}
 
+            var violationItems = {violations_panel_json};
+            var drawerList = document.getElementById("violations-drawer-list");
+            if (drawerList) {{
+                if (violationItems.length === 0) {{
+                    drawerList.innerHTML = '<div style="font-size:12px;color:#7bc29d;">No violations detected.</div>';
+                }} else {{
+                    violationItems.forEach(function(item, idx) {{
+                        var btn = document.createElement("button");
+                        btn.className = "drawer-item";
+                        btn.innerHTML =
+                            '<div style="font-weight:600;color:#e88278;">#' + (idx + 1) + ' ' + escapeHtml(item.source) + ' &rarr; ' + escapeHtml(item.target) + '</div>' +
+                            '<div style="font-size:11px;color:#989389;">' + escapeHtml(item.source_layer) + ' &rarr; ' + escapeHtml(item.target_layer) + (item.line_number ? ' · L' + item.line_number : '') + '</div>';
+                        btn.addEventListener("click", function() {{
+                            openViolationModal(item);
+                        }});
+                        drawerList.appendChild(btn);
+                    }});
+                }}
+            }}
+
             // Close modal when clicking outside card
             document.getElementById("violation-modal-backdrop").addEventListener("click", function(e) {{
                 if (e.target === this) {{
@@ -395,4 +505,5 @@ def generate_interactive_html(
     with open(output_file, "w", encoding="utf-8") as f:
         f.write(html_content)
 
-    print(f"[OK] Interactive graph generated: {os.path.abspath(output_file)}")
+    if not quiet:
+        print(f"[OK] Interactive graph generated: {os.path.abspath(output_file)}")

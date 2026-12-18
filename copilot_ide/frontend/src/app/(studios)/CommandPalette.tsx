@@ -42,6 +42,7 @@ export function CommandsProvider({ children }: { children: React.ReactNode }) {
 
   // Built-in commands: studio navigation and the shared model choice
   const builtIn = (spec: CommandSpec): CommandHandler | null => {
+    if (spec.id === 'studio.home') return { run: () => router.push('/') };
     if (spec.id.startsWith('studio.')) return { run: () => router.push(`/${spec.id.slice('studio.'.length)}`) };
     if (spec.id === 'model.select') return { run: args => setSelectedModel(args.model), choices: () => models };
     return null;

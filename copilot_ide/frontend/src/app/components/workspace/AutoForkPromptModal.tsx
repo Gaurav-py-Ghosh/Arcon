@@ -109,7 +109,7 @@ export default function AutoForkPromptModal({
             <button
               onClick={handleFork}
               disabled={forking}
-              className="w-full py-2.5 rounded-control bg-gradient-to-r from-blue-600 to-cyan-600 hover:from-blue-500 hover:to-cyan-500 text-white font-mono text-xs font-semibold shadow-blue-900/30 transition-all cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50"
+              className="w-full py-2.5 rounded-control bg-fg-strong hover:bg-fg text-canvas font-mono text-xs font-semibold transition-all cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50"
             >
               {forking ? (
                 <>

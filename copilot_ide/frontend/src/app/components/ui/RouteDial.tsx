@@ -3,7 +3,7 @@
 // Used by (studios)/loading.tsx and by the tab links while a route compiles (NavPending).
 
 const R = 80;
-const LAYER_COLORS = ['#e8ff00', '#4f9dff', '#6fd38a', '#b48cff', '#ff5c2b', '#e2e2da'];
+const LAYER_COLORS = ['#dfc08a', '#8fb3b0', '#6fb38a', '#b89b72', '#d4655a', '#e4e0d7'];
 const BEADS = 24;
 const TICKS = 60;
 
@@ -53,7 +53,7 @@ export function RouteDial({ label = 'LOADING STUDIO', delayed = false, className
     <div
       role="status"
       aria-label={label.toLowerCase()}
-      className={`bg-[#080808] flex flex-col items-center justify-center gap-6 ${delayed ? 'dial-delayed' : ''} ${className}`}
+      className={`bg-canvas flex flex-col items-center justify-center gap-6 ${delayed ? 'dial-delayed' : ''} ${className}`}
     >
       <style>{css}</style>
       <div className="relative w-60 h-60">
@@ -64,7 +64,7 @@ export function RouteDial({ label = 'LOADING STUDIO', delayed = false, className
         {/* Arc, ticks and beads revealed clockwise from the top by one conic mask */}
         <div className="absolute inset-0 dial-reveal">
           <svg viewBox="-120 -120 240 240" className="w-full h-full" aria-hidden>
-            <circle r={R} fill="none" stroke="rgba(232,255,0,0.55)" strokeWidth={1} />
+            <circle r={R} fill="none" stroke="rgba(223,192,138,0.45)" strokeWidth={1} />
             <g stroke="rgba(148,148,148,0.6)" strokeWidth={1}>
               {Array.from({ length: TICKS }, (_, i) => {
                 const a = point(i, TICKS, R + 6), b = point(i, TICKS, R + (i % 5 ? 11 : 16));
@@ -82,12 +82,12 @@ export function RouteDial({ label = 'LOADING STUDIO', delayed = false, className
 
         {/* Sweeping bead at the head of the arc */}
         <svg viewBox="-120 -120 240 240" className="absolute inset-0 w-full h-full dial-bead" aria-hidden>
-          <circle cx={0} cy={-R} r={2.6} fill="#e8ff00" />
+          <circle cx={0} cy={-R} r={2.6} fill="#dfc08a" />
         </svg>
       </div>
 
       <div className="text-center font-mono space-y-1">
-        <div className="text-xs tracking-[0.25em] text-[#e8ff00]">{label}</div>
+        <div className="text-xs tracking-[0.25em] text-accent-fg">{label}</div>
         <div className="text-xs text-[#5a5a58]">first open of a tab is compiled on demand</div>
       </div>
     </div>

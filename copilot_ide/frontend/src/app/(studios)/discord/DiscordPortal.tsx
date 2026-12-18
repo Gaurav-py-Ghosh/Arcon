@@ -527,7 +527,7 @@ export function DiscordPortal() {
                     type="button"
                     disabled={busy || (!botTokenInput.trim() && !status?.bot_configured)}
                     onClick={() => saveConfig(undefined, 'Saved Discord bot token.')}
-                    className="px-4 py-2 rounded-control bg-accent-strong hover:bg-accent-hover text-white text-sm font-medium cursor-pointer disabled:opacity-50 flex-shrink-0"
+                    className="px-4 py-2 rounded-control bg-fg-strong hover:bg-fg text-canvas text-sm font-medium cursor-pointer disabled:opacity-50 flex-shrink-0"
                   >
                     Save Token
                   </button>
@@ -728,7 +728,7 @@ export function DiscordPortal() {
                     type="button"
                     disabled={busy || (!status?.bot_configured && !botTokenInput.trim())}
                     onClick={handleSyncCommands}
-                    className="px-4 py-2 rounded-control bg-accent-strong hover:bg-accent-hover text-white text-sm font-medium cursor-pointer disabled:opacity-40"
+                    className="px-4 py-2 rounded-control bg-fg-strong hover:bg-fg text-canvas text-sm font-medium cursor-pointer disabled:opacity-40"
                   >
                     Sync Slash Commands
                   </button>
@@ -859,7 +859,7 @@ export function DiscordPortal() {
                 type="button"
                 disabled={busy || (!webhookInput.trim() && !status?.webhook_configured)}
                 onClick={() => saveConfig(undefined, 'Saved Discord webhook.')}
-                className="px-4 py-2 rounded-control bg-accent-strong hover:bg-accent-hover text-white text-sm font-medium cursor-pointer disabled:opacity-50 flex-shrink-0"
+                className="px-4 py-2 rounded-control bg-fg-strong hover:bg-fg text-canvas text-sm font-medium cursor-pointer disabled:opacity-50 flex-shrink-0"
               >
                 Save Webhook
               </button>

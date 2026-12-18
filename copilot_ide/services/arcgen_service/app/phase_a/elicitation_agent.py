@@ -281,7 +281,7 @@ OUTPUT MUST BE A JSON OBJECT:
                 suggested_options=options,
             )
         except Exception as e:
-            logger.warning(f"Question generation failed ({e}), using fallback.")
+            logger.warning(f"Question generation failed ({type(e).__name__}: {e}), using fallback.")
             return QuestionItem(
                 question_id=f"Q-{code}-01",
                 target_dimension=target_dim,
@@ -349,7 +349,7 @@ OUTPUT MUST BE A JSON OBJECT:
                 )
                 return asr
         except Exception as e:
-            logger.warning(f"Answer processing failed ({e}); recording raw answer directly.")
+            logger.warning(f"Answer processing failed ({type(e).__name__}: {e}); recording raw answer directly.")
             asr = ExtractedASR(
                 dimension=question.target_dimension,
                 raw_text=user_response,
