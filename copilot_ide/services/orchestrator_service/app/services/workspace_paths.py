@@ -10,7 +10,8 @@ from typing import List, Optional
 
 from ..config import IGNORED_DIRS, WORKSPACE_ROOT
 
-_REPO_ROOT = Path(__file__).resolve().parents[5]
+_PARENTS = Path(__file__).resolve().parents
+_REPO_ROOT = _PARENTS[5] if len(_PARENTS) > 5 else WORKSPACE_ROOT
 _HOST_MOUNT = Path("/mnt/c/Users")
 _COMMON_HOST_SUBDIRS = (
     "Projects", "projects", "Desktop", "Documents", "repos", "code", "src", "dev", "workspace", "work",
