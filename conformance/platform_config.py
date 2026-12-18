@@ -1,6 +1,7 @@
 """Unified Archon platform configuration (~/.archon/config.toml), SecretStore, and workspace session sync."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import time
@@ -443,10 +444,24 @@ def session_file_path(workspace: Path) -> Path:
     return Path(workspace).resolve() / ".archon" / "session.json"
 
 
+def _fallback_session_path(resolved: Path) -> Path:
+    digest = hashlib.sha1(str(resolved).encode("utf-8")).hexdigest()[:16]
+    return Path.home() / ".archon" / "sessions" / f"{digest}.json"
+
+
+def _atomic_write_json_text(target: Path, text: str) -> Path:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_suffix(".json.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, target)
+    return target
+
+
 def load_workspace_session(workspace: Path) -> WorkspaceSession:
     resolved = Path(workspace).resolve()
-    path = session_file_path(resolved)
-    if path.is_file():
+    candidates = [p for p in (session_file_path(resolved), _fallback_session_path(resolved)) if p.is_file()]
+    candidates.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    for path in candidates:
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
             if isinstance(data, dict):
@@ -460,15 +475,15 @@ def load_workspace_session(workspace: Path) -> WorkspaceSession:
 
 def save_workspace_session(workspace: Path, session: WorkspaceSession) -> Path:
     resolved = Path(workspace).resolve()
-    path = session_file_path(resolved)
-    path.parent.mkdir(parents=True, exist_ok=True)
     session.workspace_path = str(resolved)
     session.updated_at = time.time()
     session.chat_history = session.chat_history[-100:]
-    tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(session.model_dump_json(indent=2), encoding="utf-8")
-    os.replace(tmp, path)
-    return path
+    payload_text = session.model_dump_json(indent=2)
+    primary = session_file_path(resolved)
+    try:
+        return _atomic_write_json_text(primary, payload_text)
+    except (PermissionError, OSError):
+        return _atomic_write_json_text(_fallback_session_path(resolved), payload_text)
 
 
 def legacy_keys_snapshot(

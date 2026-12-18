@@ -3,8 +3,17 @@
 Run natively:  uvicorn app.main:app --port 8004   (from copilot_ide/services/arcgen_service)
 """
 
+import os
+from pathlib import Path
+from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+
+_APP_ROOT = Path(__file__).resolve().parent.parent  # .../arcgen_service
+if "PYTEST_CURRENT_TEST" not in os.environ:
+    for _env_path in (_APP_ROOT.parent.parent.parent / ".env", _APP_ROOT.parent.parent / ".env", _APP_ROOT / ".env"):
+        if _env_path.is_file():
+            load_dotenv(_env_path, override=False)
 
 from app.llm_router import router as llm_router
 from app.router import router

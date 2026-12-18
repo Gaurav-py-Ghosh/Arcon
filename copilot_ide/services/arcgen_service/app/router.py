@@ -13,6 +13,7 @@ import uuid
 import json
 import logging
 import threading
+import time
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Any, Tuple
 from fastapi import APIRouter, HTTPException
@@ -33,6 +34,7 @@ from app.phase_a.elicitation_agent import ElicitationAgent, QuestionItem
 from app.generator import generate_architecture_from_srs
 from app.phase_b.normalizer import normalize_srs
 from app.llm import get_llm_client, BaseLLMClient
+from app.observability import get_langsmith_status, make_usage, trace_arcgen_run, trace_step
 from app import jobs
 
 logger = logging.getLogger(__name__)
@@ -50,6 +52,83 @@ def _resolve_workspace_root() -> Path:
     return parents[3] if len(parents) > 3 else parents[1]
 
 WORKSPACE_ROOT = _resolve_workspace_root()
+_INITIAL_WORKSPACE_ROOT = WORKSPACE_ROOT
+
+_SRS_EXAMPLE_META: Dict[str, Dict[str, str]] = {
+    "ecommerce_platform_srs": {
+        "title": "E-Commerce Platform (Demo Codebase)",
+        "summary": "Clean Architecture order/payment service matching test_codebases/ecommerce_platform (OrderService, FraudChecker, StripeClient, KafkaProducer).",
+        "target_codebase": "test_codebases/ecommerce_platform",
+    },
+    "b2b_payment_gateway_srs": {
+        "title": "B2B Settlement Gateway (ACID FinTech)",
+        "summary": "High-integrity double-entry ledger, PCI-DSS compliance, mTLS ingress, and idempotency.",
+        "target_codebase": "",
+    },
+    "iot_fleet_telemetry_srs": {
+        "title": "FleetPulse IoT Telemetry & Dispatch",
+        "summary": "50,000-vehicle MQTT ingestion, sub-second geofence alerting, Kafka stream, and TimescaleDB.",
+        "target_codebase": "",
+    },
+}
+
+
+def _arch_slug(project_name: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", (project_name or "").lower()).strip("_") or "generated_architecture"
+
+
+def _persist_architecture_files(
+    project_name: str,
+    architecture: Dict[str, Any],
+    target_dir: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Save generated architecture JSON/PUML/Mermaid + `.archon/ruleset.json` and return Conformance blueprint ID."""
+    ws_root = WORKSPACE_ROOT
+    arch_dir = Path(target_dir) if target_dir else ws_root / "architecture"
+    arch_dir.mkdir(parents=True, exist_ok=True)
+
+    clean_name = _arch_slug(project_name)
+    json_file = arch_dir / f"{clean_name}_architecture.json"
+    puml_file = arch_dir / f"{clean_name}_architecture.puml"
+    mmd_file = arch_dir / f"{clean_name}_architecture.mmd"
+
+    with open(json_file, "w", encoding="utf-8") as f:
+        json.dump(architecture, f, indent=2)
+
+    puml_content = architecture.get("plantuml", "")
+    if puml_content:
+        with open(puml_file, "w", encoding="utf-8") as f:
+            f.write(puml_content)
+
+    mmd_content = architecture.get("mermaid", "")
+    if mmd_content:
+        with open(mmd_file, "w", encoding="utf-8") as f:
+            f.write(mmd_content)
+
+    ruleset_file = ws_root / ".archon" / "ruleset.json"
+    synced_ruleset: Optional[str] = None
+    try:
+        from conformance.scaffolder import build_project_ruleset
+
+        ws_ruleset = build_project_ruleset(project_name, arcgen_graph=architecture)
+        ruleset_file.parent.mkdir(parents=True, exist_ok=True)
+        ruleset_file.write_text(json.dumps(ws_ruleset, indent=2) + "\n", encoding="utf-8")
+        synced_ruleset = str(ruleset_file)
+    except Exception:
+        synced_ruleset = None
+
+    return {
+        "blueprint_id": f"arcgen_{clean_name}_architecture",
+        "target_dir": str(arch_dir),
+        "saved_files": [
+            str(json_file),
+            str(puml_file) if puml_content else None,
+            str(mmd_file) if mmd_content else None,
+            synced_ruleset,
+        ],
+        "saved_architecture_file": str(json_file),
+        "ruleset_path": synced_ruleset,
+    }
 
 # In-memory session store for multi-turn elicitation interviews
 SESSIONS: Dict[str, Dict[str, Any]] = {}
@@ -154,6 +233,11 @@ async def list_examples():
 
     prompt_templates = [
         {
+            "id": "ecommerce_platform",
+            "title": "E-Commerce Platform (Demo Repo)",
+            "prompt": "Design a Clean Architecture Python e-commerce order and checkout platform (Presentation FastAPI routes + AuthMiddleware, Application OrderService/InventoryService, pure Domain Order/OrderCalculator/FraudChecker rules with strict DIP, and Infrastructure PostgreSQL DatabaseConnection, StripeClient, KafkaProducer, AuditLogger adapters).",
+        },
+        {
             "id": "fleet_iot",
             "title": "IoT Fleet Telemetry & Dynamic Dispatch",
             "prompt": "Build an IoT fleet tracking and telemetry dispatch platform for 50,000 delivery vehicles streaming GPS, speed, and engine metrics every 2 seconds. Requires sub-second emergency geofence alert dispatch, driver mobile push notifications, and daily trip history analysis.",
@@ -170,9 +254,33 @@ async def list_examples():
         },
     ]
 
+    srs_examples: List[Dict[str, Any]] = []
+    srs_dir = EXAMPLES_DIR / "srs"
+    if srs_dir.is_dir():
+        order = ["ecommerce_platform_srs", "b2b_payment_gateway_srs", "iot_fleet_telemetry_srs"]
+        files = sorted(
+            srs_dir.glob("*.md"),
+            key=lambda p: (order.index(p.stem) if p.stem in order else 99, p.name),
+        )
+        for p in files:
+            try:
+                content = p.read_text(encoding="utf-8")
+                meta = _SRS_EXAMPLE_META.get(p.stem, {})
+                srs_examples.append({
+                    "id": p.stem,
+                    "title": meta.get("title") or p.stem.replace("_", " ").title(),
+                    "filename": p.name,
+                    "summary": meta.get("summary") or "Formal ISO/IEC 25010 SRS specification.",
+                    "target_codebase": meta.get("target_codebase") or "",
+                    "content": content,
+                })
+            except Exception as e:
+                logger.warning(f"Failed loading SRS example {p}: {e}")
+
     return {
         "pre_generated": samples,
         "prompt_templates": prompt_templates,
+        "srs_examples": srs_examples,
     }
 
 
@@ -507,20 +615,100 @@ def _start_job(req: GenerateArchitectureRequest) -> jobs.Job:
                     available_models=live_models or None,
                 )
                 panel = AdkJuryPanel(rubric=rubric, is_cloud=is_cloud, api_keys=api_keys)
-                run = JuryRun(client=client, panel=panel, emit=job.emit, rubric=rubric)
+                run = JuryRun(client=client, panel=panel, emit=job.emit, rubric=rubric, job_id=job.id)
                 graph, table, report, _, trace = run.run(raw_source, normalize, project_name=_project_name(req))
                 payload = _architecture_payload(graph, table, report)
                 payload["jury"] = trace.model_dump(mode="json")
+                if trace.telemetry is not None:
+                    payload["telemetry"] = trace.telemetry
             else:
-                job.emit({"type": "stage", "message": "Normalizing requirements"})
-                srs = normalize(None)
-                if not srs:
-                    raise RuntimeError("Failed to synthesize or normalize SRS specification.")
-                if _project_name(req):
-                    srs.project_name = _project_name(req)
-                job.emit({"type": "stage", "message": "Pattern scoring, components, connections, validation"})
-                graph, table, report, _ = generate_architecture_from_srs(srs_document=srs, client=client)
-                payload = _architecture_payload(graph, table, report)
+                with trace_arcgen_run(
+                    job_id=job.id,
+                    mode="plain",
+                    inputs={"project_name": _project_name(req) or "", "source_chars": len(str(raw_source or ""))},
+                    emit_fn=job.emit,
+                ) as ledger:
+                    ledger.emit_trace(
+                        "SYSTEM",
+                        "ArcGen Service",
+                        "pipeline.start",
+                        f"Initialized ArcGen Direct pipeline (LangSmith: {'enabled · ' + ledger.langsmith.get('project', 'archon') if ledger.langsmith.get('enabled') else 'off'}).",
+                        langsmith=ledger.langsmith,
+                    )
+                    job.emit({"type": "stage", "message": "Normalizing requirements"})
+                    ledger.emit_trace(
+                        "PHASE_B",
+                        "Normalizer",
+                        "phase_b.normalize_srs",
+                        "Normalizing requirements into ISO/IEC 25010 schema.",
+                        agent_id="normalizer",
+                        status="running",
+                    )
+                    cursor = ledger.mark_llm_cursor()
+                    t_norm = time.perf_counter()
+                    with trace_step("phase_b.normalize_srs"):
+                        srs = normalize(None)
+                    norm_ms = int((time.perf_counter() - t_norm) * 1000)
+                    delta = ledger.summarize_llm_since(cursor)
+                    cached_note = " (cached)" if delta["calls"] == 0 else ""
+                    if not srs:
+                        raise RuntimeError("Failed to synthesize or normalize SRS specification.")
+                    if _project_name(req):
+                        srs.project_name = _project_name(req)
+                    step_kind = "llm" if delta["calls"] > 0 else "deterministic"
+                    ledger.emit_trace(
+                        "PHASE_B",
+                        "Normalizer",
+                        "phase_b.normalize_srs",
+                        f"Extracted {len(srs.functional_requirements)} FR(s) and {len(srs.asrs)} ASR(s) for '{srs.project_name}' in {norm_ms} ms{cached_note}.",
+                        level="success",
+                        agent_id="normalizer",
+                        status="done",
+                        tokens=delta["tokens"],
+                        duration_ms=norm_ms,
+                        model=delta["model"],
+                        provider=delta["provider"],
+                        attempts=delta["attempts"],
+                        step_kind=step_kind,
+                        state={
+                            "project_name": srs.project_name,
+                            "requirements": f"{len(srs.functional_requirements)} FRs · {len(srs.asrs)} ASRs",
+                        },
+                    )
+                    ledger.record_step({
+                        "step": f"Normalize Requirements{cached_note}",
+                        "agent": "Normalizer",
+                        "channel": "PHASE_B",
+                        "kind": step_kind,
+                        "provider": delta["provider"],
+                        "model": delta["model"] or ("cache" if delta["calls"] == 0 else ""),
+                        **delta["tokens"],
+                        "duration_ms": norm_ms,
+                        "attempts": delta["attempts"] or 1,
+                        "status": "done",
+                        "summary": f"{len(srs.functional_requirements)} FRs, {len(srs.asrs)} ASRs{cached_note}",
+                    })
+                    job.emit({"type": "stage", "message": "Pattern scoring, components, connections, validation"})
+                    graph, table, report, _ = generate_architecture_from_srs(srs_document=srs, client=client)
+                    summary = ledger.summary()
+                    ledger.emit_trace(
+                        "SYSTEM",
+                        "ArcGen Service",
+                        "pipeline.complete",
+                        f"Direct pipeline finished in {summary['total_duration_ms']} ms · {summary['total_tokens']:,} tokens across {summary['total_llm_calls']} LLM call(s).",
+                        level="success",
+                        status="passed",
+                        langsmith=summary.get("langsmith"),
+                    )
+                    payload = _architecture_payload(graph, table, report)
+                    payload["telemetry"] = summary
+            if ("PYTEST_CURRENT_TEST" not in os.environ) or (WORKSPACE_ROOT != _INITIAL_WORKSPACE_ROOT):
+                try:
+                    persisted = _persist_architecture_files(str(payload.get("project_name") or "GeneratedArchitecture"), payload)
+                    payload["blueprint_id"] = persisted["blueprint_id"]
+                    payload["saved_architecture_file"] = persisted["saved_architecture_file"]
+                except Exception as save_err:
+                    logger.debug(f"Auto-persist architecture skipped: {save_err}")
             job.emit({"type": "complete", "result": payload})
         except Exception as e:  # noqa: BLE001 - surface any pipeline failure to the UI
             logger.error(f"Generation job {job.id} failed: {e}", exc_info=True)
@@ -543,6 +731,12 @@ async def start_job(req: GenerateArchitectureRequest):
     """
     job = _start_job(req)
     return job.info()
+
+
+@router.get("/observability/status")
+async def observability_status():
+    """Return secret-free LangSmith status for telemetry badges in the UI."""
+    return get_langsmith_status()
 
 
 @router.get("/jobs/{job_id}")
@@ -573,53 +767,13 @@ async def generate_architecture_judged(req: GenerateArchitectureRequest):
 async def save_to_workspace(req: SaveToWorkspaceRequest):
     """Saves the generated architecture files (.json, .puml, .mmd) directly to the workspace."""
     try:
-        target_dir = Path(req.target_dir) if req.target_dir else WORKSPACE_ROOT / "architecture"
-        target_dir.mkdir(parents=True, exist_ok=True)
-
-        clean_name = req.project_name.lower().replace(" ", "_").replace("-", "_")
-        json_file = target_dir / f"{clean_name}_architecture.json"
-        puml_file = target_dir / f"{clean_name}_architecture.puml"
-        mmd_file = target_dir / f"{clean_name}_architecture.mmd"
-
-        # Write JSON
-        with open(json_file, "w", encoding="utf-8") as f:
-            json.dump(req.architecture, f, indent=2)
-
-        # Write PlantUML
-        puml_content = req.architecture.get("plantuml", "")
-        if puml_content:
-            with open(puml_file, "w", encoding="utf-8") as f:
-                f.write(puml_content)
-
-        # Write Mermaid
-        mmd_content = req.architecture.get("mermaid", "")
-        if mmd_content:
-            with open(mmd_file, "w", encoding="utf-8") as f:
-                f.write(mmd_content)
-
-        # Also synchronize `.archon/ruleset.json` inside WORKSPACE_ROOT so CLI & IDE guard stay aligned
-        ruleset_file = WORKSPACE_ROOT / ".archon" / "ruleset.json"
-        synced_ruleset: Optional[str] = None
-        try:
-            from conformance.scaffolder import build_project_ruleset
-
-            ws_ruleset = build_project_ruleset(req.project_name, arcgen_graph=req.architecture)
-            ruleset_file.parent.mkdir(parents=True, exist_ok=True)
-            ruleset_file.write_text(json.dumps(ws_ruleset, indent=2) + "\n", encoding="utf-8")
-            synced_ruleset = str(ruleset_file)
-        except Exception:
-            synced_ruleset = None
-
+        persisted = _persist_architecture_files(req.project_name, req.architecture, target_dir=req.target_dir)
         return {
             "success": True,
-            "saved_files": [
-                str(json_file),
-                str(puml_file) if puml_content else None,
-                str(mmd_file) if mmd_content else None,
-                synced_ruleset,
-            ],
-            "ruleset_path": synced_ruleset,
-            "message": f"Saved {req.project_name} architecture to {target_dir}",
+            "blueprint_id": persisted["blueprint_id"],
+            "saved_files": persisted["saved_files"],
+            "ruleset_path": persisted["ruleset_path"],
+            "message": f"Saved {req.project_name} architecture to {persisted['target_dir']}",
         }
     except Exception as e:
         logger.error(f"Failed to save architecture to workspace: {e}")

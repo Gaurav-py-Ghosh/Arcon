@@ -427,6 +427,32 @@ export function AgentChat() {
                   )}
                 </div>
               )}
+
+              {msg.agentTurn?.telemetry && (
+                <div className="mt-2 pt-1.5 border-t border-line-subtle/60 flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] text-fg-subtle">
+                  <span>
+                    ↑{msg.agentTurn.telemetry.total_input_tokens.toLocaleString()} ↓
+                    {msg.agentTurn.telemetry.total_output_tokens.toLocaleString()} tok ·{' '}
+                    {(msg.agentTurn.telemetry.duration_ms / 1000).toFixed(2)}s ·{' '}
+                    {msg.agentTurn.telemetry.llm_calls} LLM
+                  </span>
+                  {msg.agentTurn.telemetry.langsmith?.enabled &&
+                    (msg.agentTurn.telemetry.langsmith.url ? (
+                      <a
+                        href={msg.agentTurn.telemetry.langsmith.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-success-fg hover:underline"
+                      >
+                        LangSmith ↗
+                      </a>
+                    ) : (
+                      <span className="text-success-fg">
+                        LangSmith · {msg.agentTurn.telemetry.langsmith.project || 'archon'}
+                      </span>
+                    ))}
+                </div>
+              )}
             </div>
           ))}
 

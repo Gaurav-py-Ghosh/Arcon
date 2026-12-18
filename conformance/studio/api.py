@@ -192,6 +192,13 @@ def get_workspace_info():
         "workspaceRoot": str(ROOT_DIR),
         "presets": [
             {
+                "id": "ecommerce_demo",
+                "name": "Ecommerce Platform (Seeded Violations)",
+                "path": "test_codebases/ecommerce_platform",
+                "blueprintId": "clean_architecture",
+                "description": "Seeded Python e-commerce platform with intentional Clean Architecture layer violations."
+            },
+            {
                 "id": "archon_self",
                 "name": "Archon Core System (100% Conforming)",
                 "path": str(ROOT_DIR),

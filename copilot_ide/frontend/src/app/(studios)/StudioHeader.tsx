@@ -6,6 +6,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { RouteDial } from '../components/ui/RouteDial';
 import { Icons } from '../components/ui/Icons';
 import { ServiceStatus } from './ServiceStatus';
+import { SoundToggle } from './SoundProvider';
 import { usePaletteShortcut } from './CommandPalette';
 import { useCommand, useOpenCommandPalette } from '../components/workspace/commandsContext';
 import { useRunner } from '../components/workspace/useRunner';
@@ -140,6 +141,7 @@ export function StudioHeader() {
           >
             <kbd>{shortcut}</kbd>
           </button>
+          <SoundToggle />
           <ServiceStatus appVersion={APP_VERSION} />
         </div>
       </div>

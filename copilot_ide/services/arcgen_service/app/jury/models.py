@@ -4,7 +4,7 @@ import json
 import re
 from functools import lru_cache
 from pathlib import Path
-from typing import Dict, Iterable, List, Literal, Optional, Set
+from typing import Any, Dict, Iterable, List, Literal, Optional, Set
 
 from pydantic import BaseModel, Field
 
@@ -196,6 +196,14 @@ class JurorVerdict(BaseModel):
     error: Optional[str] = None
     answers: List[ItemAnswer] = Field(default_factory=list)
     seconds: float = 0.0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    total_tokens: int = 0
+    reasoning_tokens: int = 0
+    cached_tokens: int = 0
+    duration_ms: int = 0
+    provider: str = ""
+    attempts: int = 1
 
 
 # --- Aggregation --------------------------------------------------------------
@@ -259,3 +267,4 @@ class JuryTrace(BaseModel):
     iterations: List[IterationRecord] = Field(default_factory=list)
     pattern_stepdowns: List[str] = Field(default_factory=list)
     notes: List[str] = Field(default_factory=list)
+    telemetry: Optional[Dict[str, Any]] = None

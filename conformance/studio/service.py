@@ -122,9 +122,11 @@ def normalize_target_path(p_str: Optional[str], default_root: Path) -> Path:
     target_candidates = [
         default_root / "test_codebases" / basename,
         default_root.parent / "test_codebases" / basename,
+        _pkg_root / "test_codebases" / basename,
         repo_root / "test_codebases" / basename,
         default_root / "targets" / basename,
         default_root.parent / "targets" / basename,
+        _pkg_root / "targets" / basename,
         Path("/workspace/test_codebases") / basename,
         Path("/workspace/targets") / basename,
     ]
@@ -136,6 +138,7 @@ def normalize_target_path(p_str: Optional[str], default_root: Path) -> Path:
         target_candidates.extend([
             default_root / clean_sub,
             default_root.parent / clean_sub,
+            _pkg_root / clean_sub,
             Path("/workspace") / clean_sub,
             repo_root / clean_sub,
         ])

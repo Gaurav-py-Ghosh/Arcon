@@ -45,6 +45,21 @@ export interface ProposedCommandItem {
   exit_code?: number | null;
 }
 
+export interface AgentTurnTelemetry {
+  total_input_tokens: number;
+  total_output_tokens: number;
+  total_tokens: number;
+  duration_ms: number;
+  llm_calls: number;
+  tool_calls: number;
+  langsmith?: {
+    enabled: boolean;
+    project?: string;
+    trace_id?: string | null;
+    url?: string | null;
+  };
+}
+
 export interface AgentTurnMeta {
   patches: AgentPatchItem[];
   applied: boolean;
@@ -52,6 +67,7 @@ export interface AgentTurnMeta {
   undo_id?: string | null;
   proposed_commands?: ProposedCommandItem[];
   conformance?: { score?: number; violations?: unknown[]; cycles?: unknown[] } | null;
+  telemetry?: AgentTurnTelemetry | null;
   undone?: boolean;
   rejected?: boolean;
 }

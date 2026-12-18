@@ -503,11 +503,44 @@ def _invoke_structured_traced(
     """Invoke `llm` with schema extraction, returning `(model_obj, trace_meta)`."""
     from langchain_core.messages import HumanMessage, SystemMessage
 
+    t_start = time.perf_counter()
     json_hint = (
         f"\n\nRespond ONLY with a valid JSON object matching this JSON schema (no prose outside JSON):\n"
         f"{json.dumps(schema.model_json_schema(), separators=(',', ':'))}"
     )
-    meta: Dict[str, Any] = {"mode": "json" if prefer_json else "structured"}
+    meta: Dict[str, Any] = {
+        "mode": "json" if prefer_json else "structured",
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "total_tokens": 0,
+        "tokens": 0,
+    }
+
+    def _capture_msg_usage(msg: Any) -> None:
+        resp_meta = getattr(msg, "response_metadata", None) or {}
+        usage_meta = getattr(msg, "usage_metadata", None)
+        if isinstance(resp_meta, dict):
+            routed = resp_meta.get("model_name") or resp_meta.get("model")
+            if routed:
+                meta["routed_model"] = str(routed)
+            usage = resp_meta.get("token_usage") or resp_meta.get("usage")
+            if isinstance(usage, dict):
+                in_t = int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0)
+                out_t = int(usage.get("completion_tokens") or usage.get("output_tokens") or 0)
+                tot_t = int(usage.get("total_tokens") or (in_t + out_t))
+                meta["input_tokens"] += in_t
+                meta["output_tokens"] += out_t
+                meta["total_tokens"] += tot_t
+                meta["tokens"] = meta["total_tokens"]
+                return
+        if isinstance(usage_meta, dict):
+            in_t = int(usage_meta.get("input_tokens") or 0)
+            out_t = int(usage_meta.get("output_tokens") or 0)
+            tot_t = int(usage_meta.get("total_tokens") or (in_t + out_t))
+            meta["input_tokens"] += in_t
+            meta["output_tokens"] += out_t
+            meta["total_tokens"] += tot_t
+            meta["tokens"] = meta["total_tokens"]
 
     def _salvage_failed_generation(exc: Exception) -> Any:
         body_obj = getattr(exc, "body", None)
@@ -541,15 +574,21 @@ def _invoke_structured_traced(
                 meta["mode"] = "json_salvage"
                 return salvaged
             raise
-        resp_meta = getattr(raw_msg, "response_metadata", None) or {}
-        if isinstance(resp_meta, dict):
-            routed = resp_meta.get("model_name") or resp_meta.get("model")
-            if routed:
-                meta["routed_model"] = str(routed)
-            usage = resp_meta.get("token_usage") or resp_meta.get("usage")
-            if isinstance(usage, dict):
-                meta["tokens"] = usage.get("total_tokens")
+        _capture_msg_usage(raw_msg)
+        meta["duration_ms"] = int((time.perf_counter() - t_start) * 1000)
         return _parse_json_to_schema(str(getattr(raw_msg, "content", raw_msg) or ""), schema)
+
+    def _invoke_structured_once(msgs: List[Any]) -> Any:
+        try:
+            structured = llm.with_structured_output(schema, include_raw=True)
+            out_raw = structured.invoke(msgs)
+            if isinstance(out_raw, dict) and "parsed" in out_raw:
+                _capture_msg_usage(out_raw.get("raw"))
+                return out_raw["parsed"]
+            return out_raw
+        except TypeError:
+            structured = llm.with_structured_output(schema)
+            return structured.invoke(msgs)
 
     if prefer_json:
         try:
@@ -576,14 +615,14 @@ def _invoke_structured_traced(
                         f"{type(retry_exc).__name__}: {retry_exc} | initial error: {type(exc).__name__}: {str(exc)[:220]}"
                     ) from retry_exc
             meta["mode"] = "structured_fallback"
-            structured = llm.with_structured_output(schema)
-            out = structured.invoke([SystemMessage(content=system_prompt), HumanMessage(content=user_prompt)])
+            out = _invoke_structured_once([SystemMessage(content=system_prompt), HumanMessage(content=user_prompt)])
+            meta["duration_ms"] = int((time.perf_counter() - t_start) * 1000)
             return (out if isinstance(out, schema) else schema.model_validate(out)), meta
 
     messages = [SystemMessage(content=system_prompt), HumanMessage(content=user_prompt)]
     try:
-        structured = llm.with_structured_output(schema)
-        out = structured.invoke(messages)
+        out = _invoke_structured_once(messages)
+        meta["duration_ms"] = int((time.perf_counter() - t_start) * 1000)
         parsed = out if isinstance(out, schema) else schema.model_validate(out)
         return parsed, meta
     except Exception as exc:
@@ -916,6 +955,13 @@ def build_healing_graph(
     emit_fn: Optional[Callable[[str, str, Optional[Dict[str, Any]]], None]] = None,
 ):
     """Build compiled LangGraph workflow with MemorySaver interrupt before `finalize`."""
+    if "PYTEST_CURRENT_TEST" not in os.environ:
+        try:
+            from conformance.observability import ensure_langsmith_env
+
+            ensure_langsmith_env()
+        except Exception:
+            pass
     from langgraph.checkpoint.memory import MemorySaver
     from langgraph.graph import END, START, StateGraph
 
@@ -1019,6 +1065,10 @@ def build_healing_graph(
                             "routed_model": routed,
                             "mode": meta.get("mode"),
                             "duration_s": dt,
+                            "duration_ms": meta.get("duration_ms"),
+                            "input_tokens": meta.get("input_tokens"),
+                            "output_tokens": meta.get("output_tokens"),
+                            "total_tokens": meta.get("total_tokens"),
                             "tokens": meta.get("tokens"),
                         },
                     )

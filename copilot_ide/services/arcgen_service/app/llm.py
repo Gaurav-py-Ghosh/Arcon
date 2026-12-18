@@ -66,9 +66,9 @@ DEFAULT_GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 FALLBACK_GROQ_MODELS = [
     "openai/gpt-oss-20b",
     "openai/gpt-oss-120b",
+    "qwen/qwen3.8-27b",
     "llama-3.3-70b-versatile",
     "llama-3.1-8b-instant",
-    "qwen/qwen3.8-27b",
 ]
 
 # Models reported as blocked/decommissioned/missing at runtime for the active key
@@ -262,6 +262,61 @@ def safe_parse_json(content: str) -> Any:
 class BaseLLMClient:
     """Base interface for ArcGen LLM clients."""
 
+    emit_span: bool = True
+
+    def _record_llm_telemetry(
+        self,
+        *,
+        operation: str,
+        provider: str,
+        model: str,
+        usage: Optional[Dict[str, int]],
+        duration_ms: int,
+        attempts: int = 1,
+        failover_from: Optional[str] = None,
+        error: Optional[str] = None,
+        inputs: Optional[Dict[str, Any]] = None,
+        outputs: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        from app.observability import make_usage, record_llm_span
+
+        norm = make_usage(
+            input_tokens=(usage or {}).get("input_tokens", 0),
+            output_tokens=(usage or {}).get("output_tokens", 0),
+            total_tokens=(usage or {}).get("total_tokens"),
+            reasoning_tokens=(usage or {}).get("reasoning_tokens", 0),
+            cached_tokens=(usage or {}).get("cached_tokens", 0),
+        )
+        entry = {
+            "operation": operation,
+            "provider": provider,
+            "model": model,
+            **norm,
+            "duration_ms": int(duration_ms),
+            "attempts": int(attempts),
+            "failover_from": failover_from,
+            "error": error,
+        }
+        self.last_usage = entry
+        hist = getattr(self, "usage_history", None)
+        if not isinstance(hist, list):
+            hist = []
+            self.usage_history = hist
+        hist.append(entry)
+        record_llm_span(
+            name=f"llm.{operation}",
+            provider=provider,
+            model=model,
+            inputs=inputs,
+            outputs=outputs,
+            usage=norm,
+            duration_ms=int(duration_ms),
+            attempts=int(attempts),
+            failover_from=failover_from,
+            error=error,
+            emit_span=bool(getattr(self, "emit_span", True)),
+        )
+
     def is_available(self) -> bool:
         raise NotImplementedError
 
@@ -301,6 +356,41 @@ class _Early:
 
 
 _RETRY = object()
+
+
+def _parse_retry_after_seconds(response: Any, default: float = 15.0) -> float:
+    """Parse Groq 429 retry-after header or error text (supporting both ms and s units)."""
+    retry_after_hdr = None
+    try:
+        retry_after_hdr = response.headers.get("retry-after")
+    except Exception:
+        retry_after_hdr = None
+    if retry_after_hdr:
+        try:
+            return max(0.8, float(retry_after_hdr) + 0.5)
+        except Exception:
+            pass
+    try:
+        err_msg = response.json().get("error", {}).get("message", "")
+    except Exception:
+        err_msg = getattr(response, "text", "") or ""
+    match = re.search(r"try again in (?:(\d+)m)?([\d\.]+)(ms|s)\b", err_msg, re.IGNORECASE)
+    if match:
+        minutes = float(match.group(1)) if match.group(1) else 0.0
+        val = float(match.group(2))
+        unit = match.group(3).lower()
+        seconds = val / 1000.0 if unit == "ms" else val
+        return max(0.8, (minutes * 60.0) + seconds + 0.5)
+    return default
+
+
+def _apply_groq_model_options(payload: Dict[str, Any]) -> None:
+    """Tune model-specific Groq options (minimize hidden reasoning tokens on gpt-oss models)."""
+    model_name = str(payload.get("model") or "").lower()
+    if "gpt-oss" in model_name:
+        payload["reasoning_effort"] = "low"
+    else:
+        payload.pop("reasoning_effort", None)
 
 
 class GroqClient(BaseLLMClient):
@@ -351,30 +441,16 @@ class GroqClient(BaseLLMClient):
             if nxt:
                 payload["model"] = nxt
                 self.active_model = nxt
+        _apply_groq_model_options(payload)
 
         response = None
         attempt = 0
+        blocked_switches = 0
         tried_429: set[str] = set()
         while attempt < max_retries:
             response = requests.post(self.endpoint, headers=headers, json=payload, timeout=None)
             if response.status_code == 429:
-                wait_time = 15.0
-                retry_after_hdr = response.headers.get("retry-after")
-                if retry_after_hdr:
-                    try:
-                        wait_time = float(retry_after_hdr) + 1.0
-                    except Exception:
-                        pass
-                else:
-                    try:
-                        err_msg = response.json().get("error", {}).get("message", "")
-                        match = re.search(r"try again in (?:(\d+)m)?([\d\.]+)s", err_msg)
-                        if match:
-                            minutes = float(match.group(1)) if match.group(1) else 0.0
-                            seconds = float(match.group(2))
-                            wait_time = (minutes * 60.0) + seconds + 1.0
-                    except Exception:
-                        pass
+                wait_time = _parse_retry_after_seconds(response, default=15.0)
 
                 # If wait time is excessive (> 12s, e.g. TPM/TPD limit reached), failover seamlessly
                 if wait_time > 12.0:
@@ -387,6 +463,7 @@ class GroqClient(BaseLLMClient):
                         )
                         payload["model"] = fallback
                         self.active_model = fallback
+                        _apply_groq_model_options(payload)
                         time.sleep(1)
                         attempt += 1
                         continue
@@ -407,14 +484,15 @@ class GroqClient(BaseLLMClient):
             if is_blocked_or_missing:
                 mark_model_blocked(payload["model"])
                 fallback = self._next_fallback_model(payload["model"])
-                if fallback and attempt < max_retries - 1:
+                if fallback and blocked_switches < 5:
                     logger.warning(
                         f"Groq model '{payload['model']}' blocked/unavailable ({response.status_code}); "
                         f"switching to '{fallback}'."
                     )
                     payload["model"] = fallback
                     self.active_model = fallback
-                    attempt += 1
+                    _apply_groq_model_options(payload)
+                    blocked_switches += 1
                     continue
                 raise RuntimeError(
                     f"Groq API Error (Status {response.status_code}): {response.text}"
@@ -520,7 +598,10 @@ class GroqClient(BaseLLMClient):
             if step == max_steps - 1:
                 force_final()  # last step: make the loop end with an answer
             emit({"type": "step", "n": step + 1, "forced": payload["tool_choice"] != "auto"})
+            t_step = time.perf_counter()
+            step_orig_model = self.active_model
             response = self._post_with_retry(payload, headers, on_400=on_400)
+            step_ms = int((time.perf_counter() - t_step) * 1000)
             if isinstance(response, _Early):
                 failed = response.value
                 gen = failed["tool_use_failed"]
@@ -541,7 +622,21 @@ class GroqClient(BaseLLMClient):
                                      f"Your last tool call was invalid ({failed['message']}). "
                                      f"Use only the provided tools with their exact parameters."})
                 continue
-            msg = response.json()["choices"][0]["message"]
+            from app.observability import extract_openai_usage
+
+            resp_json = response.json()
+            u = extract_openai_usage(resp_json)
+            prov = getattr(self, "provider_name", "groq")
+            self._record_llm_telemetry(
+                operation=f"run_tools.turn_{step + 1}",
+                provider=prov,
+                model=self.active_model,
+                usage=u,
+                duration_ms=step_ms,
+                failover_from=step_orig_model if self.active_model != step_orig_model else None,
+                inputs={"step": step + 1, "user_prompt_chars": len(user_prompt)},
+            )
+            msg = resp_json["choices"][0]["message"]
             tool_calls = msg.get("tool_calls") or []
             if not tool_calls:
                 # Plain-text answer: nudge once and force the terminal tool, then give up.
@@ -590,6 +685,7 @@ class GroqClient(BaseLLMClient):
         }
         if max_tokens is not None:
             payload["max_tokens"] = max_tokens
+        _apply_groq_model_options(payload)
 
         def on_400(response: Any, attempt: int) -> Any:
             """json_validate_failed handling (generate_json specific)."""
@@ -606,7 +702,12 @@ class GroqClient(BaseLLMClient):
                         except Exception:
                             pass
                     current_max = payload.get("max_tokens", 4096)
-                    new_max = current_max + 2048
+                    if current_max >= 8192 and "response_format" in payload:
+                        payload.pop("response_format", None)
+                        print("\n[Groq JSON Fallback] Retrying without strict json_object mode at 8192 max_tokens...")
+                        time.sleep(0.5)
+                        return _RETRY
+                    new_max = min(current_max + 2048, 8192)
                     payload["max_tokens"] = new_max
                     print(f"\n[Groq Token Headroom] Extended max_tokens to {new_max}, retrying...")
                     time.sleep(1)
@@ -615,11 +716,48 @@ class GroqClient(BaseLLMClient):
                 pass
             return None
 
-        response = self._post_with_retry(payload, headers, on_400=on_400)
+        t_call = time.perf_counter()
+        orig_model = self.active_model
+        prov = getattr(self, "provider_name", "groq")
+        try:
+            response = self._post_with_retry(payload, headers, on_400=on_400)
+        except Exception as call_err:
+            self._record_llm_telemetry(
+                operation="generate_json",
+                provider=prov,
+                model=self.active_model,
+                usage=None,
+                duration_ms=int((time.perf_counter() - t_call) * 1000),
+                failover_from=orig_model if self.active_model != orig_model else None,
+                error=str(call_err)[:300],
+            )
+            raise
+
+        call_ms = int((time.perf_counter() - t_call) * 1000)
         if isinstance(response, _Early):
+            self._record_llm_telemetry(
+                operation="generate_json",
+                provider=prov,
+                model=self.active_model,
+                usage=None,
+                duration_ms=call_ms,
+                failover_from=orig_model if self.active_model != orig_model else None,
+            )
             return response.value
 
+        from app.observability import extract_openai_usage
+
         resp_data = response.json()
+        u = extract_openai_usage(resp_data)
+        self._record_llm_telemetry(
+            operation="generate_json",
+            provider=prov,
+            model=self.active_model,
+            usage=u,
+            duration_ms=call_ms,
+            failover_from=orig_model if self.active_model != orig_model else None,
+            inputs={"prompt_chars": len(sys_p) + len(user_prompt), "temperature": temperature},
+        )
         content = resp_data["choices"][0]["message"]["content"].strip()
 
         data = safe_parse_json(content)
@@ -701,14 +839,18 @@ class OllamaClient(BaseLLMClient):
         if max_tokens is not None:
             options["num_predict"] = max_tokens
 
+        from app.observability import extract_ollama_usage
+
+        t_call = time.perf_counter()
+        raw_resp: Any = None
         try:
-            response = self.client.chat(
+            raw_resp = self.client.chat(
                 model=self.model,
                 messages=messages,
                 format="json",
                 options=options,
             )
-            content = response["message"]["content"].strip()
+            content = raw_resp["message"]["content"].strip()
         except ImportError:
             r = requests.post(
                 f"{self.host.rstrip('/')}/api/chat",
@@ -722,7 +864,19 @@ class OllamaClient(BaseLLMClient):
                 timeout=300,
             )
             r.raise_for_status()
-            content = (r.json().get("message", {}).get("content") or "").strip()
+            raw_resp = r.json()
+            content = (raw_resp.get("message", {}).get("content") or "").strip()
+
+        call_ms = int((time.perf_counter() - t_call) * 1000)
+        u = extract_ollama_usage(raw_resp)
+        self._record_llm_telemetry(
+            operation="generate_json",
+            provider="ollama",
+            model=self.model,
+            usage=u,
+            duration_ms=call_ms,
+            inputs={"prompt_chars": len(system_prompt) + len(user_prompt), "temperature": temperature},
+        )
 
         data = safe_parse_json(content)
 
@@ -815,6 +969,9 @@ class OmniKeyClient(BaseLLMClient):
             discovered_added = True
 
         idx = 0
+        t_start = time.perf_counter()
+        orig_model = self.active_model
+        total_attempts = 0
         while idx < len(models_to_try):
             model_candidate = models_to_try[idx]
             idx += 1
@@ -847,6 +1004,7 @@ class OmniKeyClient(BaseLLMClient):
             max_retries = 2
             response = None
             for attempt in range(max_retries):
+                total_attempts += 1
                 try:
                     response = requests.post(url, headers=headers, json=payload, timeout=None)
                     if response.status_code == 200:
@@ -913,6 +1071,19 @@ class OmniKeyClient(BaseLLMClient):
                 if self.active_model != model_candidate:
                     logger.info(f"Switched active OmniKey model to '{model_candidate}'")
                     self.active_model = model_candidate
+                from app.observability import extract_gemini_usage
+
+                u = extract_gemini_usage(resp_json)
+                self._record_llm_telemetry(
+                    operation="generate_json",
+                    provider="omnikey",
+                    model=model_candidate,
+                    usage=u,
+                    duration_ms=int((time.perf_counter() - t_start) * 1000),
+                    attempts=total_attempts or 1,
+                    failover_from=orig_model if model_candidate != orig_model else None,
+                    inputs={"prompt_chars": len(enhanced_system_prompt) + len(user_prompt), "temperature": temperature},
+                )
                 return data
             except Exception as parse_err:
                 logger.warning(f"OmniKey model '{model_candidate}' output could not be parsed: {parse_err}")
@@ -965,9 +1136,16 @@ class ResilientLLMClient(BaseLLMClient):
                     temperature=temperature,
                     max_tokens=max_tokens,
                 )
-                used = str(getattr(client, "model", client_name))
+                used = str(getattr(client, "active_model", getattr(client, "model", client_name)))
                 if used not in self.used_models:
                     self.used_models.append(used)
+                self.last_usage = getattr(client, "last_usage", None)
+                hist = getattr(self, "usage_history", None)
+                if not isinstance(hist, list):
+                    hist = []
+                    self.usage_history = hist
+                if self.last_usage:
+                    hist.append(self.last_usage)
                 return result
             except Exception as e:
                 last_error = e
@@ -1002,9 +1180,10 @@ class ResilientLLMClient(BaseLLMClient):
                     system_prompt, user_prompt, registry, final_tool,
                     temperature=temperature, max_steps=max_steps, on_event=on_event,
                 )
-                used = str(getattr(client, "model", client_name))
+                used = str(getattr(client, "active_model", getattr(client, "model", client_name)))
                 if used not in self.used_models:
                     self.used_models.append(used)
+                self.last_usage = getattr(client, "last_usage", None)
                 return result
             except Exception as e:
                 last_error = e

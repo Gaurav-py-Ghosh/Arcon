@@ -100,6 +100,10 @@ services:
       - FREELLMAPI_BASE_URL=${FREELLMAPI_BASE_URL:-}
       - FREELLMAPI_MODEL=${FREELLMAPI_MODEL:-}
       - HOST_USERS_DIR=${HOST_USERS_DIR:-${HOME:-}}
+      - LANGSMITH_API_KEY=${LANGSMITH_API_KEY:-}
+      - LANGSMITH_PROJECT=${LANGSMITH_PROJECT:-archon}
+      - LANGSMITH_TRACING_V2=${LANGSMITH_TRACING_V2:-}
+      - LANGSMITH_TRACING=${LANGSMITH_TRACING:-}
       - PYTHONUNBUFFERED=1
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -162,12 +166,18 @@ services:
       - ./services/arcgen_service/app:/app/app
       - .:/workspace
     env_file:
+      - path: ../.env
+        required: false
       - path: .env
         required: false
     environment:
       - PORT=8004
       - HOST=0.0.0.0
       - OLLAMA_URL=http://host.docker.internal:11434
+      - LANGSMITH_API_KEY=${LANGSMITH_API_KEY:-}
+      - LANGSMITH_PROJECT=${LANGSMITH_PROJECT:-archon}
+      - LANGSMITH_TRACING_V2=${LANGSMITH_TRACING_V2:-}
+      - LANGSMITH_TRACING=${LANGSMITH_TRACING:-}
       # LLM choice + API keys saved from the ArcGen UI; on the host mount so they survive rebuilds (gitignored output/)
       - ARCGEN_SETTINGS_PATH=/workspace/services/arcgen_service/output/llm_settings.json
     extra_hosts:

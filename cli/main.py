@@ -590,8 +590,10 @@ def ui_command(target: str, port: int, eval_mode: bool, dev_mode: bool, no_open:
 
 from cli.models_cmd import models_group  # noqa: E402
 from cli.discord_cmd import discord_group  # noqa: E402
+from cli.mcp_cmd import register as register_mcp  # noqa: E402
 cli.add_command(models_group)
 cli.add_command(discord_group)
+register_mcp(cli)
 
 
 @cli.command("heal")

@@ -22,6 +22,7 @@ import { errorDetail, errorMessage } from '@/lib/api';
 import { useCommand } from '../workspace/commandsContext';
 import { replaceQuery, type ArchitectView } from '@/lib/deepLinks';
 import { useSessionState } from '@/lib/sessionState';
+import { playCompleteSound } from '@/lib/soundEngine';
 
 /** A generation running on the ArcGen service (see services/arcgen_service/app/jobs.py). */
 interface ActiveJob { id: string; kind: 'jury' | 'plain' }
@@ -31,9 +32,19 @@ class JobFailed extends Error {}
 interface ArcGenStudioProps {
   apiBase: string;
   onOpenInIDE?: (filePath?: string) => void;
+  onOpenInConformance?: (blueprintId?: string, targetPath?: string) => void;
   // Deep link: open on this output tab and keep ?view= in step with it
   initialView?: ArchitectView;
   syncUrl?: boolean;
+}
+
+interface SrsExampleItem {
+  id: string;
+  title: string;
+  filename: string;
+  summary: string;
+  target_codebase?: string;
+  content: string;
 }
 
 interface PatternInfo {
@@ -104,6 +115,7 @@ export interface ArchEdge {
 interface ArchitectureGraphData {
   project_name: string;
   style: string;
+  blueprint_id?: string;
   nodes: ArchNode[];
   edges: ArchEdge[];
   plantuml?: string;
@@ -130,7 +142,7 @@ function changesOf(record: IterationRecord): DiagramChanges | null {
   return { label: `v${record.version} vs v${record.version - 1}`, added: record.diff.nodes_added, removed: record.diff.nodes_removed };
 }
 
-export function ArcGenStudio({ apiBase, onOpenInIDE, initialView, syncUrl = false }: ArcGenStudioProps) {
+export function ArcGenStudio({ apiBase, onOpenInIDE, onOpenInConformance, initialView, syncUrl = false }: ArcGenStudioProps) {
   // Main Studio Mode: 'elicitation' | 'direct_srs' | 'patterns_catalog' | 'qualitative_analysis'
   const [studioMode, setStudioMode] = useSessionState<'elicitation' | 'direct_srs' | 'patterns_catalog' | 'qualitative_analysis'>('arcgen:mode', 'elicitation');
 
@@ -165,11 +177,15 @@ export function ArcGenStudio({ apiBase, onOpenInIDE, initialView, syncUrl = fals
 
   // Direct SRS Mode
   const [srsText, setSrsText] = useSessionState<string>('arcgen:srs', '');
+  const [uploadedSrsName, setUploadedSrsName] = useSessionState<string>('arcgen:srsFile', '');
+  const [linkedTargetCodebase, setLinkedTargetCodebase] = useSessionState<string>('arcgen:targetRepo', '');
+  const [draggingSrs, setDraggingSrs] = useState<boolean>(false);
 
   // Generated Architecture Graph
   const [generatedArch, setGeneratedArch] = useSessionState<ArchitectureGraphData | null>('arcgen:arch', null);
   const [scaffoldStack, setScaffoldStack] = useState<'python' | 'ts' | 'fullstack'>('python');
   const [bootstrappingIde, setBootstrappingIde] = useState(false);
+  const [checkingConformance, setCheckingConformance] = useState(false);
 
   // Bias jury: on by default, so every architecture is judged unless deliberately skipped
   const [juryEnabled, setJuryEnabled] = useSessionState<boolean>('arcgen:juryOn', true);
@@ -183,6 +199,7 @@ export function ArcGenStudio({ apiBase, onOpenInIDE, initialView, syncUrl = fals
 
   // Examples & Templates
   const [exampleTemplates, setExampleTemplates] = useState<{ id: string; title: string; prompt: string }[]>([]);
+  const [srsExamples, setSrsExamples] = useState<SrsExampleItem[]>([]);
   const [preGeneratedSamples, setPreGeneratedSamples] = useState<{ id: string; name: string; style: string; nodes_count: number; edges_count: number; data: any }[]>([]);
 
   // Notification / Copy state
@@ -244,7 +261,7 @@ export function ArcGenStudio({ apiBase, onOpenInIDE, initialView, syncUrl = fals
   const loadData = React.useCallback(async () => {
     let reached = false;
     try {
-      const pRes = await fetch(`${effectiveApiBase}/api/arcgen/patterns`);
+      const pRes = await fetch(`${effectiveApiBase}/api/arcgen/patterns`, { cache: 'no-store' });
       reached = true;
       if (pRes.ok) {
         const pData = await pRes.json();
@@ -257,13 +274,16 @@ export function ArcGenStudio({ apiBase, onOpenInIDE, initialView, syncUrl = fals
     }
 
     try {
-      const eRes = await fetch(`${effectiveApiBase}/api/arcgen/examples`);
+      const eRes = await fetch(`${effectiveApiBase}/api/arcgen/examples`, { cache: 'no-store' });
       reached = true;
       if (eRes.ok) {
         const eData = await eRes.json();
         if (eData.prompt_templates && eData.prompt_templates.length > 0) {
           setExampleTemplates(eData.prompt_templates);
           setPrompt(prev => prev ? prev : (eData.prompt_templates[0]?.prompt || ''));
+        }
+        if (eData.srs_examples && eData.srs_examples.length > 0) {
+          setSrsExamples(eData.srs_examples);
         }
         if (eData.pre_generated && eData.pre_generated.length > 0) {
           setPreGeneratedSamples(eData.pre_generated);
@@ -281,17 +301,39 @@ export function ArcGenStudio({ apiBase, onOpenInIDE, initialView, syncUrl = fals
     loadData();
   };
 
-  // Read a local .txt / .md SRS into the editor (nothing is uploaded until Generate)
+  // Read a local .txt / .md / .srs document into the editor (nothing is uploaded until Generate)
+  const loadSrsFileObject = async (file: File) => {
+    try {
+      const content = await file.text();
+      setSrsText(content);
+      setUploadedSrsName(file.name);
+      const low = file.name.toLowerCase();
+      setLinkedTargetCodebase(low.includes('ecommerce') ? 'test_codebases/ecommerce_platform' : '');
+      setStatusMsg(`Loaded SRS file '${file.name}'. Review or edit below, then generate.`);
+    } catch {
+      setStatusMsg(`Couldn't read ${file.name}. Use a plain-text (.txt or .md) SRS file.`);
+    }
+  };
+
   const handleSrsFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    await loadSrsFileObject(file);
+  };
+
+  const handleDownloadSrsExample = (item: SrsExampleItem) => {
     try {
-      setSrsText(await file.text());
-      setStatusMsg(`Loaded ${file.name}. Review it, then generate.`);
-    } catch {
-      setStatusMsg(`Couldn't read ${file.name}. Use a plain-text (.txt or .md) file.`);
-    }
+      const blob = new Blob([item.content], { type: 'text/markdown;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = item.filename || `${item.id}.md`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch {}
   };
 
   // Load Patterns and Examples on mount with automatic retry
@@ -452,7 +494,12 @@ export function ArcGenStudio({ apiBase, onOpenInIDE, initialView, syncUrl = fals
           if (event.type === 'complete') {
             setGeneratedArch(event.result);
             setActiveOutputTab('diagram');
-            setStatusMsg("Architecture graph generated & validated with zero orphans!");
+            setStatusMsg("Architecture graph generated & synced to Conformance blueprints!");
+            try {
+              localStorage.setItem('archon.blueprints.updated', String(Date.now()));
+              window.dispatchEvent(new CustomEvent('archon:blueprints-updated'));
+            } catch {}
+            playCompleteSound(true);
             return;
           }
           continue;
@@ -468,9 +515,14 @@ export function ArcGenStudio({ apiBase, onOpenInIDE, initialView, syncUrl = fals
           const versions = event.result?.jury?.iterations ?? [];
           setDiagramChanges(versions.length > 1 ? changesOf(versions[versions.length - 1]) : null);
           const verdict = event.result?.jury?.verdict;
-          setStatusMsg(verdict === 'PASS' ? "Architecture generated and approved by the reviewers."
-            : verdict === 'NO_JURY' ? "Architecture generated, but no reviewer model answered (check API key or Ollama connection)."
+          setStatusMsg(verdict === 'PASS' ? "Architecture generated, approved by reviewers, and synced to Conformance."
+            : verdict === 'NO_JURY' ? "Architecture generated & saved, but no reviewer model answered (check API key or Ollama connection)."
             : "Architecture generated with open review issues. See the banner above the diagram.");
+          try {
+            localStorage.setItem('archon.blueprints.updated', String(Date.now()));
+            window.dispatchEvent(new CustomEvent('archon:blueprints-updated'));
+          } catch {}
+          playCompleteSound(verdict !== 'FAIL');
           return;
         }
       }
@@ -579,8 +631,8 @@ export function ArcGenStudio({ apiBase, onOpenInIDE, initialView, syncUrl = fals
   useCommand('architect.generate', { run: () => { if (!isGenerating) handleGenerateArchitecture(); } });
 
   // Save to Workspace
-  const handleSaveToWorkspace = async () => {
-    if (!generatedArch) return;
+  const handleSaveToWorkspace = async (): Promise<string | undefined> => {
+    if (!generatedArch) return undefined;
     try {
       const res = await fetch(`${effectiveApiBase}/api/arcgen/save-to-workspace`, {
         method: "POST",
@@ -592,11 +644,38 @@ export function ArcGenStudio({ apiBase, onOpenInIDE, initialView, syncUrl = fals
       });
       const data = await res.json();
       if (data.success) {
-        setStatusMsg(`Saved to workspace: ${data.saved_files.filter(Boolean).join(", ")}`);
+        if (data.blueprint_id) {
+          setGeneratedArch(prev => (prev ? { ...prev, blueprint_id: data.blueprint_id } : prev));
+        }
+        try {
+          localStorage.setItem('archon.blueprints.updated', String(Date.now()));
+          window.dispatchEvent(new CustomEvent('archon:blueprints-updated'));
+        } catch {}
+        setStatusMsg(`Saved to workspace (${data.blueprint_id || 'blueprint synced'}): ${data.saved_files.filter(Boolean).join(", ")}`);
+        return data.blueprint_id as string | undefined;
       }
     } catch (err) {
       console.error(err);
       setStatusMsg(`Save error: ${errorMessage(err)}`);
+    }
+    return undefined;
+  };
+
+  const handleCheckConformance = async () => {
+    if (!generatedArch || !onOpenInConformance) return;
+    setCheckingConformance(true);
+    try {
+      const savedBpId = await handleSaveToWorkspace();
+      const bpId = savedBpId || generatedArch.blueprint_id;
+      const projLow = (generatedArch.project_name || '').toLowerCase();
+      const inferredTarget =
+        linkedTargetCodebase ||
+        (projLow.includes('ecommerce') || projLow.includes('e-commerce')
+          ? 'test_codebases/ecommerce_platform'
+          : undefined);
+      onOpenInConformance(bpId, inferredTarget);
+    } finally {
+      setCheckingConformance(false);
     }
   };
 
@@ -691,7 +770,7 @@ export function ArcGenStudio({ apiBase, onOpenInIDE, initialView, syncUrl = fals
                 : 'text-fg-muted hover:text-fg-strong'
             }`}
           >
-            From Spec
+            Upload SRS
           </button>
           <button
             onClick={() => setStudioMode('patterns_catalog')}
@@ -821,43 +900,57 @@ export function ArcGenStudio({ apiBase, onOpenInIDE, initialView, syncUrl = fals
 
             <ArcGenLlmSettings apiBase={effectiveApiBase} disabled={isGenerating} />
 
-            {/* Quick Templates Selection */}
+            {/* Quick Templates / Document Upload Selection */}
             <div>
-              <div className="flex items-center justify-between mb-2">
-                <label className="text-xs font-bold text-fg-strong uppercase tracking-wider flex items-center gap-1.5 font-mono">
-                  <span>Architecture Requirements Prompt</span>
-                </label>
-                <span className="text-xs text-fg-subtle">Presets:</span>
-              </div>
-              {presetsState === 'error' && (
-                <ErrorState
-                  compact
-                  title="Couldn't load presets and patterns"
-                  detail={`The ArcGen service (${effectiveApiBase}) isn't responding. You can still type requirements below.`}
-                  onRetry={retryLoad}
-                />
+              {studioMode === 'elicitation' && (
+                <>
+                  <div className="flex items-center justify-between mb-2">
+                    <label className="text-xs font-bold text-fg-strong uppercase tracking-wider flex items-center gap-1.5 font-mono">
+                      <span>Architecture Requirements Prompt</span>
+                    </label>
+                    <div className="flex items-center gap-2 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => setStudioMode('direct_srs')}
+                        className="font-mono text-accent-fg hover:underline cursor-pointer"
+                      >
+                        Load Example SRS →
+                      </button>
+                      <span className="text-fg-subtle">Presets:</span>
+                    </div>
+                  </div>
+                  {presetsState === 'error' && (
+                    <ErrorState
+                      compact
+                      title="Couldn't load presets and patterns"
+                      detail={`The ArcGen service (${effectiveApiBase}) isn't responding. You can still type requirements below.`}
+                      onRetry={retryLoad}
+                    />
+                  )}
+                  {presetsState === 'loading' && exampleTemplates.length === 0 && (
+                    <Skeleton rows={2} widths={[60, 45]} label="Loading presets" padded={false} className="mb-2.5" />
+                  )}
+                  <div className="flex flex-wrap gap-1.5 mb-2.5">
+                    {exampleTemplates.map(t => (
+                      <button
+                        key={t.id}
+                        onClick={() => {
+                          setPrompt(t.prompt);
+                          setLinkedTargetCodebase(t.id === 'ecommerce_platform' ? 'test_codebases/ecommerce_platform' : '');
+                          setSessionId('');
+                          setAsrSummary(null);
+                          setCurrentQuestion(null);
+                          setShouldStop(false);
+                          setReadyToGenerate(false);
+                        }}
+                        className="px-2 py-1 rounded-control text-xs bg-raised border border-line-strong text-fg-soft hover:border-info/50 hover:text-info transition-all cursor-pointer font-mono"
+                      >
+                        {t.title}
+                      </button>
+                    ))}
+                  </div>
+                </>
               )}
-              {presetsState === 'loading' && exampleTemplates.length === 0 && (
-                <Skeleton rows={2} widths={[60, 45]} label="Loading presets" padded={false} className="mb-2.5" />
-              )}
-              <div className="flex flex-wrap gap-1.5 mb-2.5">
-                {exampleTemplates.map(t => (
-                  <button
-                    key={t.id}
-                    onClick={() => {
-                      setPrompt(t.prompt);
-                      setSessionId('');
-                      setAsrSummary(null);
-                      setCurrentQuestion(null);
-                      setShouldStop(false);
-                      setReadyToGenerate(false);
-                    }}
-                    className="px-2 py-1 rounded-control text-xs bg-raised border border-line-strong text-fg-soft hover:border-info/50 hover:text-info transition-all cursor-pointer font-mono"
-                  >
-                    {t.title}
-                  </button>
-                ))}
-              </div>
 
               {studioMode === 'elicitation' ? (
                 <div>
@@ -915,39 +1008,164 @@ export function ArcGenStudio({ apiBase, onOpenInIDE, initialView, syncUrl = fals
                   </div>
                 </div>
               ) : (
-                <div>
-                  <input ref={srsFileRef} type="file" accept=".txt,.md,.markdown,text/plain,text/markdown" className="hidden" onChange={handleSrsFile} />
-                  {!srsText.trim() && (
-                    <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-fg-muted">
-                      <span>No SRS yet.</span>
+                <div className="space-y-3">
+                  <input
+                    ref={srsFileRef}
+                    type="file"
+                    accept=".txt,.md,.markdown,.srs,text/plain,text/markdown"
+                    className="hidden"
+                    onChange={handleSrsFile}
+                  />
+
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-bold text-fg-strong uppercase tracking-wider font-mono">
+                      SRS Document (.md / .txt)
+                    </label>
+                    {uploadedSrsName && (
                       <button
-                        onClick={() => srsFileRef.current?.click()}
-                        className="px-2.5 py-1 rounded-control border border-line-strong text-fg-soft hover:border-info/50 hover:text-info cursor-pointer"
+                        type="button"
+                        onClick={() => {
+                          setSrsText('');
+                          setUploadedSrsName('');
+                          setLinkedTargetCodebase('');
+                        }}
+                        className="text-xs font-mono text-fg-muted hover:text-danger-fg cursor-pointer"
                       >
-                        Upload SRS
+                        Clear document
                       </button>
-                      {exampleTemplates.length > 0 && (
-                        <button
-                          onClick={() => setSrsText(exampleTemplates[0].prompt)}
-                          className="px-2.5 py-1 rounded-control border border-line-strong text-fg-soft hover:border-info/50 hover:text-info cursor-pointer"
-                        >
-                          Use example
-                        </button>
-                      )}
+                    )}
+                  </div>
+
+                  {/* Direct Example SRS Picker (always visible at top) */}
+                  {(() => {
+                    const selectedExample = srsExamples.find(ex => ex.filename === uploadedSrsName) || null;
+                    const downloadTarget = selectedExample || srsExamples[0] || null;
+                    return (
+                      <div className="space-y-2 rounded-panel border border-line bg-raised/60 p-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-mono font-semibold uppercase tracking-wider text-fg-strong">
+                            Example SRS
+                          </span>
+                          <span className="text-[11px] font-mono text-fg-muted">
+                            {srsExamples.length > 0 ? `${srsExamples.length} ready` : presetsState === 'loading' ? 'Loading…' : 'Offline'}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <select
+                            aria-label="Select Example SRS"
+                            value={selectedExample?.id || ''}
+                            onChange={e => {
+                              const picked = srsExamples.find(ex => ex.id === e.target.value);
+                              if (!picked) return;
+                              setSrsText(picked.content);
+                              setUploadedSrsName(picked.filename);
+                              setLinkedTargetCodebase(picked.target_codebase || '');
+                              setStatusMsg(`Loaded formal SRS '${picked.filename}' into editor.`);
+                            }}
+                            className="flex-1 min-w-0 bg-canvas border border-line-strong rounded-control px-2.5 py-1.5 text-xs font-mono text-fg-strong focus:outline-none focus:border-accent cursor-pointer"
+                          >
+                            <option value="">-- Select an example SRS document --</option>
+                            {srsExamples.map(ex => (
+                              <option key={ex.id} value={ex.id}>
+                                {ex.title}{ex.target_codebase ? ' (Demo Repo)' : ''}
+                              </option>
+                            ))}
+                          </select>
+                          {downloadTarget && (
+                            <button
+                              type="button"
+                              onClick={() => handleDownloadSrsExample(downloadTarget)}
+                              title={`Download ${downloadTarget.filename}`}
+                              className="px-2.5 py-1.5 rounded-control bg-canvas hover:bg-overlay border border-line text-xs font-mono text-fg-soft hover:text-fg-strong shrink-0 cursor-pointer"
+                            >
+                              ↓ .md
+                            </button>
+                          )}
+                        </div>
+                        {srsExamples.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {srsExamples.map(ex => {
+                              const isLoaded = uploadedSrsName === ex.filename && Boolean(srsText.trim());
+                              return (
+                                <button
+                                  key={ex.id}
+                                  type="button"
+                                  title={ex.summary}
+                                  onClick={() => {
+                                    setSrsText(ex.content);
+                                    setUploadedSrsName(ex.filename);
+                                    setLinkedTargetCodebase(ex.target_codebase || '');
+                                    setStatusMsg(`Loaded formal SRS '${ex.filename}' into editor.`);
+                                  }}
+                                  className={`px-2 py-1 rounded-control text-[11px] font-mono border transition-colors cursor-pointer ${
+                                    isLoaded
+                                      ? 'bg-selected border-accent text-accent-fg font-semibold'
+                                      : 'bg-canvas border-line text-fg-soft hover:border-accent/50 hover:text-accent-fg'
+                                  }`}
+                                >
+                                  {ex.title}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+
+                  {/* Drag & Drop File Upload Zone */}
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => srsFileRef.current?.click()}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        srsFileRef.current?.click();
+                      }
+                    }}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setDraggingSrs(true);
+                    }}
+                    onDragLeave={() => setDraggingSrs(false)}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      setDraggingSrs(false);
+                      const file = e.dataTransfer.files?.[0];
+                      if (file) void loadSrsFileObject(file);
+                    }}
+                    className={`rounded-panel border border-dashed p-3 text-center transition-colors cursor-pointer ${
+                      draggingSrs
+                        ? 'border-accent-fg bg-selected/80'
+                        : 'border-line-strong bg-raised/80 hover:border-accent/60 hover:bg-raised'
+                    }`}
+                  >
+                    <div className="text-xs font-medium text-fg-strong">
+                      {uploadedSrsName
+                        ? `Loaded: ${uploadedSrsName}`
+                        : 'Or drop an SRS file here / click to browse (.md, .txt, .srs)'}
                     </div>
-                  )}
+                    {srsText.trim() && (
+                      <div className="text-[11px] font-mono text-fg-muted mt-0.5">
+                        {srsText.split('\n').length} lines · {srsText.length.toLocaleString()} chars
+                        {linkedTargetCodebase ? ` · target: ${linkedTargetCodebase}` : ''}
+                      </div>
+                    )}
+                  </div>
+
                   <textarea
                     value={srsText}
                     onChange={e => setSrsText(e.target.value)}
-                    rows={6}
-                    placeholder="Paste full Software Requirements Specification (SRS) text or capability statements..."
-                    className="w-full bg-raised border border-line-strong rounded-control p-3 text-xs text-fg-strong placeholder-fg-subtle focus:outline-none focus:border-info/60 font-mono transition-all resize-none"
+                    rows={7}
+                    placeholder="Uploaded SRS Markdown / ISO 25010 specification appears here (editable)..."
+                    className="w-full bg-raised border border-line-strong rounded-control p-3 text-xs text-fg-strong placeholder-fg-subtle focus:outline-none focus:border-info/60 font-mono transition-all resize-y"
                   />
                   {juryToggle}
                   <button
                     onClick={handleGenerateArchitecture}
                     disabled={isGenerating || !srsText.trim()}
-                    className="mt-2 w-full py-2.5 px-4 rounded-control bg-fg-strong hover:bg-fg text-canvas text-xs font-semibold transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                    className="mt-1 w-full py-2.5 px-4 rounded-control bg-fg-strong hover:bg-fg text-canvas text-xs font-semibold transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
                   >
                     {isGenerating
                       ? "Running ArcGen + ADK Jury..."
@@ -1255,11 +1473,21 @@ export function ArcGenStudio({ apiBase, onOpenInIDE, initialView, syncUrl = fals
                       <option value="fullstack">Fullstack</option>
                     </select>
                     <button
-                      onClick={handleSaveToWorkspace}
+                      onClick={() => { void handleSaveToWorkspace(); }}
                       className="px-3 py-1.5 rounded-control bg-selected hover:bg-overlay text-xs font-mono text-fg-soft border border-line-strong transition-all cursor-pointer flex items-center gap-1.5"
                     >
                       <span>Save to Workspace</span>
                     </button>
+                    {onOpenInConformance && (
+                      <button
+                        onClick={() => { void handleCheckConformance(); }}
+                        disabled={checkingConformance}
+                        className="px-3 py-1.5 rounded-control bg-accent-strong hover:bg-accent-hover disabled:opacity-50 text-fg-strong text-xs font-mono font-semibold border border-accent/40 transition-all cursor-pointer flex items-center gap-1.5"
+                        title="Sync generated architecture as a Conformance blueprint and open Conformance Studio"
+                      >
+                        <span>{checkingConformance ? 'Syncing...' : 'Check Conformance →'}</span>
+                      </button>
+                    )}
                     {onOpenInIDE && (
                       <button
                         onClick={handleBootstrapWorkspace}

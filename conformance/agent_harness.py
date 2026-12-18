@@ -21,6 +21,17 @@ from conformance.extraction import JS_TS_EXTS, SUPPORTED_SOURCE_EXTS, scan_proje
 from conformance.graph import build_dependency_graph, find_cycles
 from conformance.layer_matching import resolve_layer_mapping
 from conformance.llm_gateway import complete_agent_step
+from conformance.observability import (
+    get_langsmith_status,
+    get_run_url,
+    is_tracing_enabled,
+    trace_agent_turn,
+    trace_conformance_check,
+    trace_tool_call,
+    update_agent_steps,
+    update_conformance_result,
+    update_llm_tokens,
+)
 
 SKIP_DIRS = {
     ".git", ".venv", "venv", "env", "node_modules", "__pycache__", ".next", "out", "coverage",
@@ -61,6 +72,19 @@ class ToolStepRecord(BaseModel):
     tool: str
     summary: str
     ok: bool = True
+    duration_ms: int = 0
+
+
+class LlmStepRecord(BaseModel):
+    """Trace entry for one LLM step invocation inside an agent turn."""
+
+    step: int
+    provider: str = ""
+    model: str = ""
+    input_tokens: int = 0
+    output_tokens: int = 0
+    total_tokens: int = 0
+    duration_ms: int = 0
 
 
 class UndoEntry(BaseModel):
@@ -88,6 +112,7 @@ class AgentTurnResult(BaseModel):
     tool_steps: List[ToolStepRecord] = Field(default_factory=list)
     proposed_commands: List[ProposedCommand] = Field(default_factory=list)
     conformance: Optional[Dict[str, Any]] = None
+    telemetry: Optional[Dict[str, Any]] = None
     error: Optional[str] = None
 
 
@@ -825,123 +850,159 @@ async def run_agent_turn(
     home: Optional[Path] = None,
 ) -> AgentTurnResult:
     """Execute a complete multi-step coding agent turn with conformance verification & undo checkpointing."""
-    root = Path(workspace).resolve()
-    mode = permission_mode if permission_mode in ("approval", "auto_edit", "full_auto") else "approval"
-    overlay = HarnessOverlay(root)
-    tool_steps: List[ToolStepRecord] = []
-    proposed_commands: List[ProposedCommand] = []
-    latest_conformance: Optional[Dict[str, Any]] = None
-    baseline_violations: Optional[Set[Tuple[str, str]]] = None
-    baseline_cycles_count: Optional[int] = None
-    repair_attempted = False
+    turn_id = uuid.uuid4().hex[:8]
+    
+    # Trace the entire agent turn with LangSmith
+    with trace_agent_turn(turn_id, model_spec or "auto", role="coder", permission_mode=permission_mode) as at_rt:
+        root = Path(workspace).resolve()
+        mode = permission_mode if permission_mode in ("approval", "auto_edit", "full_auto") else "approval"
+        overlay = HarnessOverlay(root)
+        tool_steps: List[ToolStepRecord] = []
+        llm_steps: List[LlmStepRecord] = []
+        proposed_commands: List[ProposedCommand] = []
+        latest_conformance: Optional[Dict[str, Any]] = None
+        baseline_violations: Optional[Set[Tuple[str, str]]] = None
+        baseline_cycles_count: Optional[int] = None
+        repair_attempted = False
+        step_count = 0
+        t_turn = time.perf_counter()
 
-    def emit(payload: Dict[str, Any]) -> None:
-        if on_event is not None:
-            try:
-                on_event(payload)
-            except Exception:
-                pass
+        def _build_telemetry() -> Dict[str, Any]:
+            total_in = sum(s.input_tokens for s in llm_steps)
+            total_out = sum(s.output_tokens for s in llm_steps)
+            total_tok = sum(s.total_tokens for s in llm_steps)
+            duration_ms = int((time.perf_counter() - t_turn) * 1000)
+            ls_meta = get_langsmith_status()
+            return {
+                "total_input_tokens": total_in,
+                "total_output_tokens": total_out,
+                "total_tokens": total_tok,
+                "duration_ms": duration_ms,
+                "llm_calls": len(llm_steps),
+                "tool_calls": len(tool_steps),
+                "llm_steps": [s.model_dump() for s in llm_steps],
+                "langsmith": {
+                    **ls_meta,
+                    "trace_id": str(at_rt.id) if at_rt else None,
+                    "url": get_run_url(at_rt),
+                },
+            }
 
-    def _ensure_baseline() -> None:
-        nonlocal baseline_violations, baseline_cycles_count
-        if baseline_violations is not None:
-            return
-        empty_overlay = HarnessOverlay(root)
-        base = check_architecture_on_overlay(root, empty_overlay, blueprint=blueprint)
-        baseline_violations = {
-            (str(v.get("source_module") or ""), str(v.get("target_module") or ""))
-            for v in base.get("violations") or []
-        }
-        baseline_cycles_count = len(base.get("cycles") or [])
+        def emit(payload: Dict[str, Any]) -> None:
+            if on_event is not None:
+                try:
+                    on_event(payload)
+                except Exception:
+                    pass
 
-    def _exec_tool(name: str, args: Dict[str, Any]) -> Tuple[str, str, bool]:
-        nonlocal latest_conformance
-        tool_name = (name or "").strip().lower()
-        try:
-            if tool_name == "list_files":
-                sub = str(args.get("path") or "")
-                lim = int(args.get("max_files") or 80)
-                files = list_workspace_files(root, subdir=sub, max_files=lim)
-                return f"list_files({sub or '.'}) -> {len(files)} file(s)", "\n".join(files) or "(no files found)", True
+        def _ensure_baseline() -> None:
+            nonlocal baseline_violations, baseline_cycles_count
+            if baseline_violations is not None:
+                return
+            empty_overlay = HarnessOverlay(root)
+            base = check_architecture_on_overlay(root, empty_overlay, blueprint=blueprint)
+            baseline_violations = {
+                (str(v.get("source_module") or ""), str(v.get("target_module") or ""))
+                for v in base.get("violations") or []
+            }
+            baseline_cycles_count = len(base.get("cycles") or [])
 
-            if tool_name == "read_file":
-                raw_p = str(args.get("path") or "")
-                rel, text, exists = overlay.read_text(raw_p)
-                if not exists:
-                    return f"read_file({raw_p}) [missing]", f"File not found: {raw_p}", False
-                lines = text.splitlines()
-                s_ln = max(1, int(args.get("start_line") or 1))
-                e_ln = min(len(lines), int(args.get("end_line") or (s_ln + 199)))
-                numbered = "\n".join(f"{idx}: {lines[idx - 1]}" for idx in range(s_ln, e_ln + 1))
-                return f"read_file({rel}:{s_ln}-{e_ln})", numbered or "(empty file)", True
+        def _exec_tool(name: str, args: Dict[str, Any]) -> Tuple[str, str, bool]:
+            nonlocal latest_conformance
+            tool_name = (name or "").strip().lower()
+            args_summary = str(args)[:200]
 
-            if tool_name == "write_file":
-                raw_p = str(args.get("path") or "")
-                if raw_p.endswith(SUPPORTED_SOURCE_EXTS):
-                    _ensure_baseline()
-                rel = overlay.stage_write(raw_p, str(args.get("content") or ""), str(args.get("summary") or ""))
-                return f"write_file({rel})", f"Staged write to {rel} ({len(overlay.staged[rel])} chars).", True
+            # Trace tool call with LangSmith
+            with trace_tool_call(tool_name, args_summary) as rt:
+                try:
+                    if tool_name == "list_files":
+                        sub = str(args.get("path") or "")
+                        lim = int(args.get("max_files") or 80)
+                        files = list_workspace_files(root, subdir=sub, max_files=lim)
+                        return f"list_files({sub or '.'}) -> {len(files)} file(s)", "\n".join(files) or "(no files found)", True
 
-            if tool_name == "edit_file":
-                raw_p = str(args.get("path") or "")
-                if raw_p.endswith(SUPPORTED_SOURCE_EXTS):
-                    _ensure_baseline()
-                diff_body = str(args.get("diff_or_content") or args.get("content") or "")
-                rel, ok, msg = overlay.stage_edit(raw_p, diff_body, str(args.get("summary") or ""))
-                return f"edit_file({rel})", msg, ok
+                    if tool_name == "read_file":
+                        raw_p = str(args.get("path") or "")
+                        rel, text, exists = overlay.read_text(raw_p)
+                        if not exists:
+                            return f"read_file({raw_p}) [missing]", f"File not found: {raw_p}", False
+                        lines = text.splitlines()
+                        s_ln = max(1, int(args.get("start_line") or 1))
+                        e_ln = min(len(lines), int(args.get("end_line") or (s_ln + 199)))
+                        numbered = "\n".join(f"{idx}: {lines[idx - 1]}" for idx in range(s_ln, e_ln + 1))
+                        return f"read_file({rel}:{s_ln}-{e_ln})", numbered or "(empty file)", True
 
-            if tool_name == "search_symbols":
-                q = str(args.get("query") or "")
-                lim = int(args.get("max_hits") or 10)
-                hits = search_symbols_in_workspace(root, overlay, q, max_hits=lim)
-                return f"search_symbols({q}) -> {len(hits)} hit(s)", json.dumps(hits, indent=2), True
+                    if tool_name == "write_file":
+                        raw_p = str(args.get("path") or "")
+                        if raw_p.endswith(SUPPORTED_SOURCE_EXTS):
+                            _ensure_baseline()
+                        rel = overlay.stage_write(raw_p, str(args.get("content") or ""), str(args.get("summary") or ""))
+                        return f"write_file({rel})", f"Staged write to {rel} ({len(overlay.staged[rel])} chars).", True
 
-            if tool_name == "check_architecture":
-                bp = str(args.get("blueprint") or blueprint)
-                latest_conformance = check_architecture_on_overlay(root, overlay, blueprint=bp)
-                return (
-                    f"check_architecture({bp}) -> {latest_conformance['score']:.1f}% ({len(latest_conformance['violations'])} violations)",
-                    json.dumps(latest_conformance, indent=2),
-                    True,
-                )
+                    if tool_name == "edit_file":
+                        raw_p = str(args.get("path") or "")
+                        if raw_p.endswith(SUPPORTED_SOURCE_EXTS):
+                            _ensure_baseline()
+                        diff_body = str(args.get("diff_or_content") or args.get("content") or "")
+                        rel, ok, msg = overlay.stage_edit(raw_p, diff_body, str(args.get("summary") or ""))
+                        return f"edit_file({rel})", msg, ok
 
-            if tool_name == "run_command":
-                cmd = str(args.get("command") or "").strip()
-                reason = str(args.get("reason") or "")
-                if not cmd:
-                    return "run_command [empty]", "Empty command.", False
-                approved = (mode == "full_auto") or bool(command_approver and command_approver(cmd))
-                if not approved:
-                    proposed_commands.append(ProposedCommand(command=cmd, reason=reason, executed=False))
-                    return (
-                        f"run_command({cmd}) [pending approval]",
-                        f"Command '{cmd}' queued for explicit user approval (mode={mode}). Do not assume it succeeded yet.",
-                        True,
-                    )
-                proc = subprocess.run(
-                    cmd,
-                    shell=True,
-                    cwd=str(root),
-                    capture_output=True,
-                    text=True,
-                    timeout=30,
-                )
-                proposed_commands.append(
-                    ProposedCommand(
-                        command=cmd,
-                        reason=reason,
-                        executed=True,
-                        exit_code=proc.returncode,
-                        stdout=proc.stdout[:4000],
-                        stderr=proc.stderr[:2000],
-                    )
-                )
-                out_text = f"exit_code={proc.returncode}\nSTDOUT:\n{proc.stdout[:3000]}\nSTDERR:\n{proc.stderr[:1500]}"
-                return f"run_command({cmd}) -> exit {proc.returncode}", out_text, proc.returncode == 0
+                    if tool_name == "search_symbols":
+                        q = str(args.get("query") or "")
+                        lim = int(args.get("max_hits") or 10)
+                        hits = search_symbols_in_workspace(root, overlay, q, max_hits=lim)
+                        return f"search_symbols({q}) -> {len(hits)} hit(s)", json.dumps(hits, indent=2), True
 
-            return f"unknown({tool_name})", f"Unknown tool '{tool_name}'.", False
-        except Exception as exc:
-            return f"{tool_name} [error]", f"Tool error: {exc}", False
+                    if tool_name == "check_architecture":
+                        bp = str(args.get("blueprint") or blueprint)
+                        # Trace conformance check
+                        with trace_conformance_check(bp, str(root)) as crt:
+                            latest_conformance = check_architecture_on_overlay(root, overlay, blueprint=bp)
+                            if crt:
+                                update_conformance_result(crt, latest_conformance['score'], len(latest_conformance['violations']), len(latest_conformance.get('cycles', [])))
+                        return (
+                            f"check_architecture({bp}) -> {latest_conformance['score']:.1f}% ({len(latest_conformance['violations'])} violations)",
+                            json.dumps(latest_conformance, indent=2),
+                            True,
+                        )
+
+                    if tool_name == "run_command":
+                        cmd = str(args.get("command") or "").strip()
+                        reason = str(args.get("reason") or "")
+                        if not cmd:
+                            return "run_command [empty]", "Empty command.", False
+                        approved = (mode == "full_auto") or bool(command_approver and command_approver(cmd))
+                        if not approved:
+                            proposed_commands.append(ProposedCommand(command=cmd, reason=reason, executed=False))
+                            return (
+                                f"run_command({cmd}) [pending approval]",
+                                f"Command '{cmd}' queued for explicit user approval (mode={mode}). Do not assume it succeeded yet.",
+                                True,
+                            )
+                        proc = subprocess.run(
+                            cmd,
+                            shell=True,
+                            cwd=str(root),
+                            capture_output=True,
+                            text=True,
+                            timeout=30,
+                        )
+                        proposed_commands.append(
+                            ProposedCommand(
+                                command=cmd,
+                                reason=reason,
+                                executed=True,
+                                exit_code=proc.returncode,
+                                stdout=proc.stdout[:4000],
+                                stderr=proc.stderr[:1500],
+                            )
+                        )
+                        out_text = f"exit_code={proc.returncode}\nSTDOUT:\n{proc.stdout[:3000]}\nSTDERR:\n{proc.stderr[:1500]}"
+                        return f"run_command({cmd}) -> exit {proc.returncode}", out_text, proc.returncode == 0
+
+                    return f"unknown({tool_name})", f"Unknown tool '{tool_name}'.", False
+                except Exception as exc:
+                    return f"{tool_name} [error]", f"Tool error: {exc}", False
 
     sys_prompt = _build_harness_system_prompt(
         workspace=root,
@@ -962,6 +1023,10 @@ async def run_agent_turn(
     final_reply = ""
 
     for step in range(max_steps):
+        step_count += 1
+        if at_rt:
+            update_agent_steps(at_rt, step_count)
+        t_llm = time.perf_counter()
         res = await caller(
             messages=convo,
             tools=HARNESS_TOOLS,
@@ -972,7 +1037,26 @@ async def run_agent_turn(
             transport=transport,
             home=home,
         )
+        llm_ms = int(res.get("latency_ms") or ((time.perf_counter() - t_llm) * 1000))
+        u_dict = res.get("usage") or res.get("token_usage") or {}
+        in_tok = int(u_dict.get("prompt_tokens") or u_dict.get("input_tokens") or 0)
+        out_tok = int(u_dict.get("completion_tokens") or u_dict.get("output_tokens") or 0)
+        tot_tok = int(u_dict.get("total_tokens") or (in_tok + out_tok))
+        llm_steps.append(
+            LlmStepRecord(
+                step=step_count,
+                provider=str(res.get("provider") or ""),
+                model=str(res.get("model") or model_spec or ""),
+                input_tokens=in_tok,
+                output_tokens=out_tok,
+                total_tokens=tot_tok,
+                duration_ms=llm_ms,
+            )
+        )
         if res.get("error"):
+            tel = _build_telemetry()
+            if at_rt and tel["total_tokens"]:
+                update_llm_tokens(at_rt, tel["total_input_tokens"], tel["total_output_tokens"])
             return AgentTurnResult(
                 reply=final_reply,
                 patches=overlay.build_patches(),
@@ -981,6 +1065,7 @@ async def run_agent_turn(
                 tool_steps=tool_steps,
                 proposed_commands=proposed_commands,
                 conformance=latest_conformance,
+                telemetry=tel,
                 error=str(res["error"]),
             )
 
@@ -1003,9 +1088,11 @@ async def run_agent_turn(
             })
             for tc in native_calls:
                 emit({"tool": tc["name"], "status": "running", "summary": f"Running {tc['name']}..."})
+                t_tool = time.perf_counter()
                 summary_txt, out_txt, ok = _exec_tool(tc["name"], tc.get("arguments") or {})
-                tool_steps.append(ToolStepRecord(tool=tc["name"], summary=summary_txt, ok=ok))
-                emit({"tool": tc["name"], "status": "done" if ok else "error", "summary": summary_txt})
+                tool_ms = int((time.perf_counter() - t_tool) * 1000)
+                tool_steps.append(ToolStepRecord(tool=tc["name"], summary=summary_txt, ok=ok, duration_ms=tool_ms))
+                emit({"tool": tc["name"], "status": "done" if ok else "error", "summary": summary_txt, "duration_ms": tool_ms})
                 convo.append({"role": "tool", "tool_call_id": tc["id"], "name": tc["name"], "content": out_txt})
             continue
 
@@ -1016,9 +1103,11 @@ async def run_agent_turn(
             results_block: List[str] = []
             for act in text_actions:
                 emit({"tool": act["name"], "status": "running", "summary": f"Running {act['name']}..."})
+                t_tool = time.perf_counter()
                 summary_txt, out_txt, ok = _exec_tool(act["name"], act.get("arguments") or {})
-                tool_steps.append(ToolStepRecord(tool=act["name"], summary=summary_txt, ok=ok))
-                emit({"tool": act["name"], "status": "done" if ok else "error", "summary": summary_txt})
+                tool_ms = int((time.perf_counter() - t_tool) * 1000)
+                tool_steps.append(ToolStepRecord(tool=act["name"], summary=summary_txt, ok=ok, duration_ms=tool_ms))
+                emit({"tool": act["name"], "status": "done" if ok else "error", "summary": summary_txt, "duration_ms": tool_ms})
                 results_block.append(f"[{act['name']}] {summary_txt}\n{out_txt}")
 
             # Read/search steps definitely need another LLM turn; pure write/edit/run may finish if prose says so
@@ -1094,6 +1183,10 @@ async def run_agent_turn(
         names = ", ".join(p.name for p in patches)
         final_reply = f"Prepared {len(patches)} change(s): {names}."
 
+    tel = _build_telemetry()
+    if at_rt and tel["total_tokens"]:
+        update_llm_tokens(at_rt, tel["total_input_tokens"], tel["total_output_tokens"])
+
     return AgentTurnResult(
         reply=final_reply,
         patches=patches,
@@ -1103,4 +1196,5 @@ async def run_agent_turn(
         tool_steps=tool_steps,
         proposed_commands=proposed_commands,
         conformance=latest_conformance,
+        telemetry=tel,
     )

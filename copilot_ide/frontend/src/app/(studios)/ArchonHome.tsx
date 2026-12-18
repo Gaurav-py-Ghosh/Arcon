@@ -5,10 +5,12 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ARCHON_ASCII_ART } from './ide/editorText';
 import { ServiceStatus } from './ServiceStatus';
+import { SoundToggle } from './SoundProvider';
 import { usePaletteShortcut } from './CommandPalette';
 import { useOpenCommandPalette } from '../components/workspace/commandsContext';
 import { API_BASE } from '@/lib/api';
 import { SLASH_HINTS, applySlashSideEffects, resolveSlashInput } from '@/lib/slashCommands';
+import { playRepelSound, playRippleSound } from '@/lib/soundEngine';
 
 interface Ripple {
   x: number;
@@ -23,12 +25,12 @@ const RIPPLE_CHARS = ['·', ':', '-', '=', '+'];
 
 function glyphStyle(ch: string): { r: number; g: number; b: number; baseAlpha: number } {
   if (ch === '@' || ch === '%' || ch === '#') {
-    return { r: 239, g: 234, b: 224, baseAlpha: 0.94 }; // Carrara marble ivory
+    return { r: 245, g: 240, b: 230, baseAlpha: 0.96 }; // Carrara marble ivory
   }
   if (ch === '*' || ch === '+' || ch === '=') {
-    return { r: 194, g: 184, b: 164, baseAlpha: 0.78 }; // Warm limestone
+    return { r: 208, g: 196, b: 174, baseAlpha: 0.84 }; // Warm limestone
   }
-  return { r: 122, g: 116, b: 105, baseAlpha: 0.56 }; // Quiet carved shadow
+  return { r: 144, g: 136, b: 122, baseAlpha: 0.64 }; // Carved relief shadow
 }
 
 function formatClock(now: Date): string {
@@ -45,6 +47,8 @@ export function ArchonHome() {
   const inputRef = useRef<HTMLInputElement>(null);
   const pointerRef = useRef<{ x: number; y: number; active: boolean }>({ x: -9999, y: -9999, active: false });
   const ripplesRef = useRef<Ripple[]>([]);
+  const artBoundsRef = useRef<{ x: number; y: number; w: number; h: number }>({ x: 0, y: 0, w: 0, h: 0 });
+  const lastHoverAudioRef = useRef<{ x: number; y: number; time: number }>({ x: -9999, y: -9999, time: 0 });
 
   const [query, setQuery] = useState('');
   const [focused, setFocused] = useState(false);
@@ -120,6 +124,7 @@ export function ArchonHome() {
       const artH = GRID_ROWS * lineH;
       const originX = (width - artW) / 2;
       const originY = Math.max(12, (height - artH) * 0.54);
+      artBoundsRef.current = { x: originX, y: originY, w: artW, h: artH };
 
       ctx.font = `500 ${fontSize}px ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace`;
       ctx.textBaseline = 'middle';
@@ -138,9 +143,9 @@ export function ArchonHome() {
         for (const rip of ripples) {
           const age = (nowMs - rip.born) / 1150;
           const radius = 14 + age * 140;
-          const alpha = (1 - age) * 0.32;
+          const alpha = (1 - age) * 0.45;
           const steps = 20;
-          ctx.fillStyle = `rgba(223, 192, 138, ${alpha.toFixed(3)})`;
+          ctx.fillStyle = `rgba(232, 202, 148, ${alpha.toFixed(3)})`;
           for (let s = 0; s < steps; s++) {
             const ang = (s / steps) * Math.PI * 2 + age * 0.6;
             const rx = rip.x + Math.cos(ang) * radius;
@@ -263,14 +268,41 @@ export function ArchonHome() {
   const handleStagePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const rect = stageRef.current?.getBoundingClientRect();
     if (!rect) return;
-    pointerRef.current = { x: e.clientX - rect.left, y: e.clientY - rect.top, active: true };
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    pointerRef.current = { x, y, active: true };
+
+    const b = artBoundsRef.current;
+    const pad = 65;
+    if (
+      b.w > 0 &&
+      b.h > 0 &&
+      x >= b.x - pad &&
+      x <= b.x + b.w + pad &&
+      y >= b.y - pad &&
+      y <= b.y + b.h + pad &&
+      !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    ) {
+      const now = performance.now();
+      const prev = lastHoverAudioRef.current;
+      const dist = Math.hypot(x - prev.x, y - prev.y);
+      const dt = now - prev.time;
+      if (dt >= 75 && dist >= 26) {
+        const speed = prev.time === 0 ? 0.35 : Math.min(1, dist / Math.max(16, dt) / 1.4);
+        lastHoverAudioRef.current = { x, y, time: now };
+        playRepelSound((x - b.x) / Math.max(1, b.w), (y - b.y) / Math.max(1, b.h), speed);
+      }
+    }
   };
 
   const handleStageClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if ((e.target as HTMLElement).closest('a, button, input, form')) return;
     const rect = stageRef.current?.getBoundingClientRect();
     if (!rect) return;
-    ripplesRef.current = [...ripplesRef.current.slice(-5), { x: e.clientX - rect.left, y: e.clientY - rect.top, born: performance.now() }];
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    ripplesRef.current = [...ripplesRef.current.slice(-5), { x, y, born: performance.now() }];
+    playRippleSound(x / Math.max(1, rect.width), y / Math.max(1, rect.height));
   };
 
   return (
@@ -306,6 +338,7 @@ export function ArchonHome() {
         </div>
         <div className="flex items-center gap-3 flex-shrink-0">
           {clock && <span className="tabular-nums text-fg-subtle">{clock}</span>}
+          <SoundToggle />
           <ServiceStatus appVersion="v1.0" />
         </div>
       </header>
@@ -314,7 +347,10 @@ export function ArchonHome() {
       <div
         ref={stageRef}
         onPointerMove={handleStagePointerMove}
-        onPointerLeave={() => { pointerRef.current.active = false; }}
+        onPointerLeave={() => {
+          pointerRef.current.active = false;
+          lastHoverAudioRef.current = { x: -9999, y: -9999, time: 0 };
+        }}
         className="relative flex-1 w-full min-h-[220px] sm:min-h-[300px] flex items-center justify-center cursor-default"
         aria-hidden="true"
       >

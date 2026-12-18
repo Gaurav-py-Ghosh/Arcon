@@ -7,38 +7,38 @@
  */
 @theme {
   /* Surfaces, warm obsidian stone darkest to lightest */
-  --color-canvas: #090908;          /* page background */
-  --color-surface: #0f0f0d;         /* panels, sidebars */
-  --color-raised: #161513;          /* cards, inputs, hover */
-  --color-overlay: #1e1d1a;         /* menus, pressed states */
-  --color-selected: #262420;        /* active nav item, selected row */
+  --color-canvas: #0a0a09;          /* page background */
+  --color-surface: #121210;         /* panels, sidebars */
+  --color-raised: #1b1a17;          /* cards, inputs, hover */
+  --color-overlay: #25231f;         /* menus, pressed states */
+  --color-selected: #2f2c26;        /* active nav item, selected row */
 
   /* Borders and dividers (decoration only, never text) */
-  --color-line-subtle: #181715;
-  --color-line: #22201d;
-  --color-line-strong: #2e2c27;
+  --color-line-subtle: #21201d;
+  --color-line: #2f2d28;
+  --color-line-strong: #444038;
 
   /* Text */
-  --color-fg-strong: #f5f2eb;       /* headings */
-  --color-fg: #e6e2d8;              /* body */
-  --color-fg-soft: #cdc8be;
-  --color-fg-muted: #9c968c;        /* secondary */
-  --color-fg-subtle: #8d887f;       /* hints, placeholders (>=4.5:1 on surfaces) */
+  --color-fg-strong: #fbf9f4;       /* headings */
+  --color-fg: #f0ece2;              /* body */
+  --color-fg-soft: #dfd9cd;
+  --color-fg-muted: #b8b2a6;        /* secondary */
+  --color-fg-subtle: #a39d91;       /* hints, placeholders (>=4.5:1 on surfaces) */
 
   /* Accent and status */
-  --color-accent: #d6b887;
-  --color-accent-fg: #e6cca0;       /* accent used as text */
-  --color-accent-strong: #7a5c30;   /* primary button */
-  --color-accent-hover: #8f6d3a;    /* primary button hover */
-  --color-info: #d8d2c5;
-  --color-info-strong: #33302b;
-  --color-success: #286646;
-  --color-success-fg: #84cca4;
-  --color-warning: #c88a3e;
-  --color-warning-fg: #e4ad67;
-  --color-danger: #c9564c;
-  --color-danger-fg: #ea857c;
-  --color-ai: #dec296;              /* architecture / generation */
+  --color-accent: #e5c68f;
+  --color-accent-fg: #f5dba9;       /* accent used as text */
+  --color-accent-strong: #a87e3c;   /* primary button */
+  --color-accent-hover: #c0934b;    /* primary button hover */
+  --color-info: #8ec5e8;
+  --color-info-strong: #28465e;
+  --color-success: #2d8659;
+  --color-success-fg: #74e3a8;
+  --color-warning: #dc9632;
+  --color-warning-fg: #f7c56e;
+  --color-danger: #de5d52;
+  --color-danger-fg: #fca5a5;
+  --color-ai: #efd29c;              /* architecture / generation */
 
   /* Code syntax (editor and code blocks) */
   --color-syntax-keyword: #bb9af7;
@@ -114,11 +114,11 @@ body::before {
   background: transparent;
 }
 .custom-scrollbar::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.06);
+  background: rgba(255, 255, 255, 0.14);
   border-radius: 99px;
 }
 .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.28);
 }
 
 /* Animations */

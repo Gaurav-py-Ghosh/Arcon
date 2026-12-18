@@ -95,12 +95,12 @@ File-by-file navigation index for Archon on branch `main`. Update this file when
   - `models.py`, `store.py`, `views.py`, `whatsapp.py`, `discord_bot.py`, `prompted_changes.py`, `worker.py`, `router.py` (`/api/ci/approvals/*`).
 
 ### `copilot_ide/services/arcgen_service/app/` — Architecture Generator (:8004)
-- [main.py](file:///home/zelvis/Projects/Archon/copilot_ide/services/arcgen_service/app/main.py), [router.py](file:///home/zelvis/Projects/Archon/copilot_ide/services/arcgen_service/app/router.py), [generator.py](file:///home/zelvis/Projects/Archon/copilot_ide/services/arcgen_service/app/generator.py), [jobs.py](file:///home/zelvis/Projects/Archon/copilot_ide/services/arcgen_service/app/jobs.py)
+- [main.py](file:///home/zelvis/Projects/Archon/copilot_ide/services/arcgen_service/app/main.py), [router.py](file:///home/zelvis/Projects/Archon/copilot_ide/services/arcgen_service/app/router.py), [generator.py](file:///home/zelvis/Projects/Archon/copilot_ide/services/arcgen_service/app/generator.py), [jobs.py](file:///home/zelvis/Projects/Archon/copilot_ide/services/arcgen_service/app/jobs.py), [observability.py](file:///home/zelvis/Projects/Archon/copilot_ide/services/arcgen_service/app/observability.py)
 - [llm.py](file:///home/zelvis/Projects/Archon/copilot_ide/services/arcgen_service/app/llm.py), [llm_router.py](file:///home/zelvis/Projects/Archon/copilot_ide/services/arcgen_service/app/llm_router.py), [llm_settings.py](file:///home/zelvis/Projects/Archon/copilot_ide/services/arcgen_service/app/llm_settings.py)
 - `phase_a/` (`elicitation_agent.py`, `asr_tracker.py`, `interactive_cli.py`)
 - `phase_b/` (`pattern_matcher.py`, `node_generator.py`, `edge_generator.py`, `edge_validator.py`, `normalizer.py`)
 - `jury/` (`pipeline.py`, `panel.py`, `aggregate.py`, `case.py`, `models.py`, `roster.py`, `rubric.json`)
-- `knowledge_base/` (`loader.py`, 20 JSON architecture patterns), `schemas/`, `tools/`.
+- `knowledge_base/` (`loader.py`, 20 JSON architecture patterns), `examples/` (`srs/` formal Markdown SRS documents + sample graphs), `schemas/`, `tools/`.
 
 ### Other Copilot Microservices
 - `services/rag_service/app/` (:8001) — `main.py`, `config.py`, `search_engine.py` (BM25 + ChromaDB + MS-Marco Cross-Encoder).
@@ -109,7 +109,7 @@ File-by-file navigation index for Archon on branch `main`. Update this file when
 
 ### `copilot_ide/frontend/src/app/(studios)/` — Studio Routes
 - `page.tsx`, `ArchonHome.tsx` — Sanctuary Home (`/`) with interactive ASCII David canvas, minimal prompt bar, and slash routing (`/gen`, `/conf`, `/edit`, `/discord`).
-- `StudioHeader.tsx`, `ServiceStatus.tsx`, `CommandPalette.tsx`, `ModelsContext.tsx`, `layout.tsx` — Shared top navigation shell (3 core studios + Discord status pill + compact `Ctrl+K` palette + minimal service health dot; hidden on `/`).
+- `StudioHeader.tsx`, `SoundProvider.tsx`, `ServiceStatus.tsx`, `CommandPalette.tsx`, `ModelsContext.tsx`, `layout.tsx` — Shared top navigation shell (3 core studios + Discord status pill + subtle sound mute toggle via `src/lib/soundEngine.ts` + compact `Ctrl+K` palette + minimal service health dot; hidden on `/`).
 - `src/lib/slashCommands.ts` — Pure slash-command router (`resolveSlashInput`, `applySlashSideEffects`, `SLASH_HINTS`).
 - `ide/` — Code Editor studio (`page.tsx`, `Sidebar.tsx`, `EditorPane.tsx`, `AgentChat.tsx`, `IdeDialogs.tsx`, `TerminalPanel.tsx`, `ConformancePanel.tsx`, `useIdeStore.ts`).
 - `architect/` — Architecture design studio (`page.tsx`).

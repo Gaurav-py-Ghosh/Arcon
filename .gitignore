@@ -82,3 +82,7 @@ id_rsa
 id_rsa.pub
 .archon/ssh/
 .taste-skill/
+copilot_ide/.archon/
+copilot_ide/rulesets/
+**/.archon/session.json
+**/.archon/undo_stack.json

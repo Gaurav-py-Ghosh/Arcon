@@ -18,6 +18,13 @@ export function ArchitectStudio() {
     <ArcGenStudio
       apiBase={ARCGEN_API_BASE}
       onOpenInIDE={(filePath) => router.push(filePath ? `/ide?file=${encodeURIComponent(filePath)}` : '/ide')}
+      onOpenInConformance={(blueprintId, targetPath) => {
+        const params = new URLSearchParams();
+        if (blueprintId) params.set('blueprint', blueprintId);
+        if (targetPath) params.set('path', targetPath);
+        const qs = params.toString();
+        router.push(qs ? `/conformance?${qs}` : '/conformance');
+      }}
       initialView={link.view}
       syncUrl
     />

@@ -189,9 +189,18 @@ function VSCodeAgentIDE(props: IdeProps) {
       {/* ── 5. Status Bar (Bottom, 24px) ──────────────────────────── */}
       <div className="h-[24px] bg-canvas border-t border-line-subtle px-3 flex justify-between items-center text-xs font-mono text-fg-subtle flex-shrink-0 select-none">
         <div className="flex items-center gap-4">
-          <span className="text-accent-fg flex items-center gap-1 font-medium">
-            ⎇ {gitBranch} ({currentProjectName})
-          </span>
+          <button
+            type="button"
+            onClick={() => {
+              ide.setProjectPathInput(currentProjectPath);
+              window.dispatchEvent(new CustomEvent('archon:workspace-modal-tab', { detail: { tab: 'open' } }));
+              ide.setShowOpenProjectModal(true);
+            }}
+            title="Switch workspace folder or repository"
+            className="text-accent-fg hover:text-fg-strong flex items-center gap-1 font-medium cursor-pointer transition-colors"
+          >
+            <span>⎇ {gitBranch} ({currentProjectName || 'No folder'})</span>
+          </button>
           {activeTab && (
             <span>
               Ln {cursorPos.line}, Col {cursorPos.col}

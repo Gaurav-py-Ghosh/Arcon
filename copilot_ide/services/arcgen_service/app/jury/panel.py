@@ -45,11 +45,20 @@ from app.jury.aggregate import parse_verdict
 from app.jury.case import Case
 from app.jury.models import CheckpointName, FmtMode, JurorSpec, JurorVerdict, Rubric, load_rubric
 from app.jury.roster import family_of
+from app.observability import (
+    extract_adk_usage,
+    extract_gemini_usage,
+    extract_ollama_usage,
+    extract_openai_usage,
+    make_usage,
+    record_llm_span,
+)
 from app.llm import (
     BLOCKED_MODELS,
     DEFAULT_OLLAMA_HOST,
     DEFAULT_OMNIKEY_BASE,
     GroqClient,
+    _parse_retry_after_seconds,
     clean_thinking,
     get_ollama_host,
     is_model_blocked,
@@ -210,8 +219,40 @@ class AdkJuryPanel:
             + (f"\n{spec.prompt_suffix}" if spec.prompt_suffix else "")
         )
 
-    async def _call_native_juror(self, spec: JurorSpec, prompt: str, force_no_fmt: bool = False) -> str:
-        """Direct HTTP juror invocation (Groq, OmniKey/Gemini, or local Ollama) without google-adk/litellm."""
+    def _attach_juror_telemetry(
+        self,
+        checkpoint: CheckpointName,
+        v: JurorVerdict,
+        *,
+        usage: Optional[Dict[str, int]] = None,
+        duration_ms: int = 0,
+        provider: str = "",
+        attempts: int = 1,
+    ) -> JurorVerdict:
+        u = usage or make_usage()
+        v.input_tokens = int(u.get("input_tokens") or 0)
+        v.output_tokens = int(u.get("output_tokens") or 0)
+        v.total_tokens = int(u.get("total_tokens") or (v.input_tokens + v.output_tokens))
+        v.reasoning_tokens = int(u.get("reasoning_tokens") or 0)
+        v.cached_tokens = int(u.get("cached_tokens") or 0)
+        v.duration_ms = max(0, int(duration_ms))
+        v.provider = provider
+        v.attempts = max(1, int(attempts))
+        record_llm_span(
+            name=f"jury.juror.{v.juror}.{checkpoint}",
+            provider=provider or "jury",
+            model=v.model,
+            inputs={"checkpoint": checkpoint, "seat": v.juror},
+            outputs={"ok": v.ok, "answers": len(v.answers)},
+            usage=u,
+            duration_ms=v.duration_ms,
+            attempts=v.attempts,
+            error=v.error,
+        )
+        return v
+
+    async def _call_native_juror(self, spec: JurorSpec, prompt: str, force_no_fmt: bool = False) -> Tuple[str, Dict[str, int]]:
+        """Direct HTTP juror invocation (Groq, OmniKey/Gemini, or local Ollama) returning (text, usage)."""
         user_msg = prompt + "\n\nDeliver your verdict as JSON."
 
         if self.is_cloud or (spec.provider and spec.provider != "ollama"):
@@ -249,10 +290,12 @@ class AdkJuryPanel:
                     timeout=90,
                 )
                 if r.status_code != 200:
-                    return f"{JUROR_ERROR} HTTP {r.status_code}: {r.text[:300]}"
-                parts = (((r.json().get("candidates") or [{}])[0].get("content") or {}).get("parts")) or []
+                    return f"{JUROR_ERROR} HTTP {r.status_code}: {r.text[:300]}", make_usage()
+                rj = r.json()
+                parts = (((rj.get("candidates") or [{}])[0].get("content") or {}).get("parts")) or []
                 non_thought = "".join(str(p.get("text", "")) for p in parts if p.get("text") and not p.get("thought"))
-                return non_thought or "".join(str(p.get("text", "")) for p in parts if p.get("text"))
+                text = non_thought or "".join(str(p.get("text", "")) for p in parts if p.get("text"))
+                return text, extract_gemini_usage(rj)
 
             key = (
                 self.api_keys.get("groq")
@@ -284,9 +327,22 @@ class AdkJuryPanel:
                 json=payload,
                 timeout=90,
             )
+            if r.status_code == 429:
+                wait_s = _parse_retry_after_seconds(r, default=15.0)
+                if wait_s <= 8.0:
+                    await asyncio.sleep(wait_s)
+                    r = await asyncio.to_thread(
+                        requests.post,
+                        "https://api.groq.com/openai/v1/chat/completions",
+                        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+                        json=payload,
+                        timeout=90,
+                    )
             if r.status_code != 200:
-                return f"{JUROR_ERROR} HTTP {r.status_code}: {r.text[:300]}"
-            return ((r.json().get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+                return f"{JUROR_ERROR} HTTP {r.status_code}: {r.text[:300]}", make_usage()
+            rj = r.json()
+            text = ((rj.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+            return text, extract_openai_usage(rj)
 
         model_id = spec.model.removeprefix("ollama_chat/").removeprefix("ollama/")
         ollama_payload: Dict[str, Any] = {
@@ -306,8 +362,9 @@ class AdkJuryPanel:
             timeout=self.rubric.ollama.timeout_s,
         )
         if r.status_code != 200:
-            return f"{JUROR_ERROR} HTTP {r.status_code}: {r.text[:300]}"
-        return (r.json().get("message") or {}).get("content") or ""
+            return f"{JUROR_ERROR} HTTP {r.status_code}: {r.text[:300]}", make_usage()
+        rj = r.json()
+        return (rj.get("message") or {}).get("content") or "", extract_ollama_usage(rj)
 
     async def _judge_many_native(self, sittings: List[Sitting], on_verdict) -> Dict[CheckpointName, List[JurorVerdict]]:
         """Native concurrent juror panel used when google-adk/litellm are not installed."""
@@ -375,6 +432,7 @@ class AdkJuryPanel:
             t1 = time.monotonic()
             try:
                 gc = GroqClient(api_key=groq_key, model=model_id)
+                gc.emit_span = False
                 res = await asyncio.to_thread(
                     gc.generate_json,
                     system_prompt="You are an independent architecture reviewer. Output valid JSON only.",
@@ -391,8 +449,18 @@ class AdkJuryPanel:
                     provider="groq",
                     fmt="json",
                 )
-                v = parse_verdict(raw_json, cp, case, seat, used_spec, seconds=round(time.monotonic() - t1, 1))
-                return v if v.ok else None
+                dur_ms = int((time.monotonic() - t1) * 1000)
+                v = parse_verdict(raw_json, cp, case, seat, used_spec, seconds=round(dur_ms / 1000, 1))
+                if v.ok:
+                    return self._attach_juror_telemetry(
+                        checkpoint,
+                        v,
+                        usage=getattr(gc, "last_usage", None),
+                        duration_ms=dur_ms,
+                        provider="groq",
+                        attempts=1,
+                    )
+                return None
             except Exception as fb_err:
                 logger.warning(f"{checkpoint}: {seat} direct GroqClient fallback failed: {fb_err}")
                 return None
@@ -414,11 +482,22 @@ class AdkJuryPanel:
                             used_replacements.add(replacement.model.lower())
 
                     last_failed_verdict: Optional[JurorVerdict] = None
+                    attempts_used = 0
+                    total_u = make_usage()
+                    t_juror_start = time.monotonic()
                     for attempt in range(4):
+                        attempts_used = attempt + 1
                         t0 = time.monotonic()
                         try:
                             prompt = self._build_juror_prompt(checkpoint, spec, case)
-                            raw_text = await self._call_native_juror(spec, prompt, force_no_fmt=force_no_fmt)
+                            raw_text, call_u = await self._call_native_juror(spec, prompt, force_no_fmt=force_no_fmt)
+                            total_u = make_usage(
+                                total_u["input_tokens"] + call_u["input_tokens"],
+                                total_u["output_tokens"] + call_u["output_tokens"],
+                                total_u["total_tokens"] + call_u["total_tokens"],
+                                total_u["reasoning_tokens"] + call_u["reasoning_tokens"],
+                                total_u["cached_tokens"] + call_u["cached_tokens"],
+                            )
                             seconds = round(time.monotonic() - t0, 1)
                             text = clean_thinking(raw_text)
                             if text.startswith(JUROR_ERROR):
@@ -475,6 +554,13 @@ class AdkJuryPanel:
 
                             v = parse_verdict(text, cp, case, seat, spec, seconds=seconds)
                             if v.ok:
+                                dur_ms = int((time.monotonic() - t_juror_start) * 1000)
+                                self._attach_juror_telemetry(
+                                    checkpoint, v,
+                                    usage=total_u, duration_ms=dur_ms,
+                                    provider=spec.provider or ("groq" if self.is_cloud else "ollama"),
+                                    attempts=attempts_used,
+                                )
                                 verdicts[agent_name] = v
                                 on_verdict(checkpoint, v)
                                 break
@@ -504,6 +590,13 @@ class AdkJuryPanel:
                             verdicts[agent_name] = fb_v
                             on_verdict(checkpoint, fb_v)
                         elif last_failed_verdict is not None:
+                            dur_ms = int((time.monotonic() - t_juror_start) * 1000)
+                            self._attach_juror_telemetry(
+                                checkpoint, last_failed_verdict,
+                                usage=total_u, duration_ms=dur_ms,
+                                provider=spec.provider or ("groq" if self.is_cloud else "ollama"),
+                                attempts=attempts_used or 1,
+                            )
                             logger.warning(f"{checkpoint}: {seat} ({last_failed_verdict.model}) abstained: {last_failed_verdict.error}")
                             verdicts[agent_name] = last_failed_verdict
                             on_verdict(checkpoint, last_failed_verdict)
@@ -671,6 +764,7 @@ class AdkJuryPanel:
             t1 = time.monotonic()
             try:
                 gc = GroqClient(api_key=groq_key, model=model_id)
+                gc.emit_span = False
                 res = await asyncio.to_thread(
                     gc.generate_json,
                     system_prompt="You are an independent architecture reviewer. Output valid JSON only.",
@@ -687,8 +781,18 @@ class AdkJuryPanel:
                     provider="groq",
                     fmt="json",
                 )
-                v = parse_verdict(raw_json, cp, case, seat, used_spec, seconds=round(time.monotonic() - t1, 1))
-                return v if v.ok else None
+                dur_ms = int((time.monotonic() - t1) * 1000)
+                v = parse_verdict(raw_json, cp, case, seat, used_spec, seconds=round(dur_ms / 1000, 1))
+                if v.ok:
+                    return self._attach_juror_telemetry(
+                        checkpoint,
+                        v,
+                        usage=getattr(gc, "last_usage", None),
+                        duration_ms=dur_ms,
+                        provider="groq",
+                        attempts=1,
+                    )
+                return None
             except Exception as fb_err:
                 logger.warning(f"{checkpoint}: {seat} direct GroqClient fallback failed: {fb_err}")
                 return None
@@ -714,7 +818,11 @@ class AdkJuryPanel:
                             agent = self._agent(checkpoint, idx, spec, case, force_no_fmt=force_no_fmt)
 
                     last_failed_verdict: Optional[JurorVerdict] = None
+                    attempts_used = 0
+                    total_u = make_usage()
+                    t_juror_start = time.monotonic()
                     for attempt in range(4):
+                        attempts_used = attempt + 1
                         runner = InMemoryRunner(agent=agent, app_name="arcgen_jury")
                         t0 = time.monotonic()
                         retry = False
@@ -722,6 +830,16 @@ class AdkJuryPanel:
                             session = await runner.session_service.create_session(app_name="arcgen_jury", user_id="arcgen")
                             got_response = False
                             async for event in runner.run_async(user_id="arcgen", session_id=session.id, new_message=message):
+                                ev_um = getattr(event, "usage_metadata", None) or getattr(getattr(event, "llm_response", None), "usage_metadata", None)
+                                if ev_um is not None:
+                                    ev_u = extract_adk_usage(ev_um)
+                                    total_u = make_usage(
+                                        total_u["input_tokens"] + ev_u["input_tokens"],
+                                        total_u["output_tokens"] + ev_u["output_tokens"],
+                                        total_u["total_tokens"] + ev_u["total_tokens"],
+                                        total_u["reasoning_tokens"] + ev_u["reasoning_tokens"],
+                                        total_u["cached_tokens"] + ev_u["cached_tokens"],
+                                    )
                                 if not event.is_final_response():
                                     continue
                                 got_response = True
@@ -792,6 +910,13 @@ class AdkJuryPanel:
 
                                 v = parse_verdict(text, cp, case, seat, spec, seconds=seconds)
                                 if v.ok:
+                                    dur_ms = int((time.monotonic() - t_juror_start) * 1000)
+                                    self._attach_juror_telemetry(
+                                        checkpoint, v,
+                                        usage=total_u, duration_ms=dur_ms,
+                                        provider=spec.provider or ("groq" if self.is_cloud else "ollama"),
+                                        attempts=attempts_used,
+                                    )
                                     verdicts[agent.name] = v
                                     on_verdict(checkpoint, v)
                                     break
@@ -831,6 +956,13 @@ class AdkJuryPanel:
                             verdicts[agent.name] = fb_v
                             on_verdict(checkpoint, fb_v)
                         elif last_failed_verdict is not None:
+                            dur_ms = int((time.monotonic() - t_juror_start) * 1000)
+                            self._attach_juror_telemetry(
+                                checkpoint, last_failed_verdict,
+                                usage=total_u, duration_ms=dur_ms,
+                                provider=spec.provider or ("groq" if self.is_cloud else "ollama"),
+                                attempts=attempts_used or 1,
+                            )
                             logger.warning(f"{checkpoint}: {seat} ({last_failed_verdict.model}) abstained: {last_failed_verdict.error}")
                             verdicts[agent.name] = last_failed_verdict
                             on_verdict(checkpoint, last_failed_verdict)

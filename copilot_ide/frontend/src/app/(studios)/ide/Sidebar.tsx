@@ -62,6 +62,7 @@ export function Sidebar() {
     handleConfirmInlineCreate,
     handleDeleteItem,
     handleOpenFile,
+    handleOpenProject,
     handleRenameItem,
     isGitHubWorkspace,
     handleConfirmRename,
@@ -257,9 +258,19 @@ export function Sidebar() {
         {/* Project Title Bar & Clean Explorer Toolbar */}
         <div className="px-3 py-2 border-b border-line-subtle flex justify-between items-center bg-canvas">
           <div className="flex items-center gap-1.5 min-w-0">
-            <span className="text-xs font-mono font-bold tracking-wider text-fg uppercase truncate" title={currentProjectPath}>
-              {currentProjectName || 'No folder open'}
-            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setProjectPathInput(currentProjectPath);
+                window.dispatchEvent(new CustomEvent('archon:workspace-modal-tab', { detail: { tab: 'open' } }));
+                setShowOpenProjectModal(true);
+              }}
+              title={currentProjectPath ? `Switch folder (${currentProjectPath})` : 'Open folder or repository'}
+              className="flex items-center gap-1 min-w-0 text-xs font-mono font-bold tracking-wider text-fg hover:text-accent-fg uppercase transition-colors cursor-pointer"
+            >
+              <span className="truncate">{currentProjectName || 'No folder open'}</span>
+              <span className="text-[10px] text-fg-subtle flex-shrink-0">▾</span>
+            </button>
           </div>
 
           <div className="flex items-center gap-0.5 flex-shrink-0">
@@ -339,6 +350,18 @@ export function Sidebar() {
                     <Icons.GitHub />
                     <span>Open from GitHub…</span>
                   </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      handleOpenProject('test_codebases/ecommerce_platform', false);
+                    }}
+                    className="w-full px-3 py-1.5 text-left text-accent-fg hover:bg-raised flex items-center gap-2 cursor-pointer"
+                  >
+                    <Icons.Sparkles />
+                    <span>Open Ecommerce Demo</span>
+                  </button>
                   <div className="my-1 border-t border-line-subtle" />
                   <button
                     type="button"
@@ -380,6 +403,41 @@ export function Sidebar() {
               )}
             </div>
           </div>
+        </div>
+
+        {/* Quick Open Folder / GitHub Repo / Demo Bar */}
+        <div className="px-2 pt-2 pb-1 flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              setProjectPathInput(currentProjectPath);
+              window.dispatchEvent(new CustomEvent('archon:workspace-modal-tab', { detail: { tab: 'open' } }));
+              setShowOpenProjectModal(true);
+            }}
+            title="Open or switch local workspace folder"
+            className="flex-1 inline-flex items-center justify-center gap-1 px-2 py-1 rounded-control bg-canvas hover:bg-raised border border-line text-[11px] font-medium text-fg-soft hover:text-fg transition-colors cursor-pointer"
+          >
+            <Icons.FolderClosed />
+            <span>Open</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowGitHubModal(true)}
+            title="Clone or open a GitHub repository"
+            className="flex-1 inline-flex items-center justify-center gap-1 px-2 py-1 rounded-control bg-canvas hover:bg-raised border border-line text-[11px] font-medium text-fg-soft hover:text-fg transition-colors cursor-pointer"
+          >
+            <Icons.GitHub />
+            <span>GitHub</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => handleOpenProject('test_codebases/ecommerce_platform', false)}
+            title="Open Ecommerce Platform demo codebase (test_codebases/ecommerce_platform)"
+            className="inline-flex items-center justify-center gap-1 px-2 py-1 rounded-control bg-canvas hover:bg-raised border border-line hover:border-accent/50 text-[11px] font-medium text-accent-fg transition-colors cursor-pointer"
+          >
+            <Icons.Sparkles />
+            <span>Demo</span>
+          </button>
         </div>
 
         {/* Quick Filter Input */}
@@ -438,12 +496,20 @@ export function Sidebar() {
               ) : (
                 <>
                   <span>No folder open.</span>
-                  <button
-                    onClick={() => setShowOpenProjectModal(true)}
-                    className="self-start px-2.5 py-1 rounded-control border border-line text-fg-soft hover:bg-raised cursor-pointer"
-                  >
-                    Open folder
-                  </button>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      onClick={() => setShowOpenProjectModal(true)}
+                      className="px-2.5 py-1 rounded-control border border-line text-fg-soft hover:bg-raised cursor-pointer"
+                    >
+                      Open folder
+                    </button>
+                    <button
+                      onClick={() => handleOpenProject('test_codebases/ecommerce_platform', false)}
+                      className="px-2.5 py-1 rounded-control border border-accent/40 text-accent-fg hover:bg-raised cursor-pointer"
+                    >
+                      Ecommerce Demo
+                    </button>
+                  </div>
                 </>
               )}
             </div>

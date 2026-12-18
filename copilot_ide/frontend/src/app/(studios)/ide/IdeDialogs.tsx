@@ -66,6 +66,7 @@ export function IdeDialogs() {
     setQuickOpenIndex,
     setQuickOpenQuery,
     setShowApiKeysModal,
+    setShowGitHubModal,
     setShowOpenProjectModal,
     setShowQuickOpen,
     showApiKeysModal,
@@ -189,7 +190,7 @@ export function IdeDialogs() {
               {workspaceTab === 'open' ? (
                 <>
                   <div className="space-y-2">
-                    <label className="text-xs text-fg-muted">Folder path</label>
+                    <label className="text-xs text-fg-muted">Folder path or GitHub URL</label>
                     <div className="flex gap-2">
                       <input
                         type="file"
@@ -205,7 +206,13 @@ export function IdeDialogs() {
                         type="text"
                         value={projectPathInput}
                         onChange={(e) => setProjectPathInput(e.target.value)}
-                        placeholder="~/Projects/my-app"
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && projectPathInput.trim()) {
+                            e.preventDefault();
+                            handleOpenProject(projectPathInput, false);
+                          }
+                        }}
+                        placeholder="~/Projects/my-app or https://github.com/owner/repo"
                         className="flex-1 bg-canvas border border-line rounded-control px-3 py-2 text-sm font-mono text-fg focus:outline-none focus:border-accent"
                       />
                       <button
@@ -220,16 +227,29 @@ export function IdeDialogs() {
                     </div>
 
                     <div className="flex items-center justify-between pt-1">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (!browsing) loadDirectories(projectPathInput || undefined);
-                          setBrowsing(!browsing);
-                        }}
-                        className="text-xs text-fg-subtle hover:text-accent-fg cursor-pointer"
-                      >
-                        {browsing ? '▾ Hide folder browser' : '▸ Browse server folders'}
-                      </button>
+                      <div className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!browsing) loadDirectories(projectPathInput || undefined);
+                            setBrowsing(!browsing);
+                          }}
+                          className="text-xs text-fg-subtle hover:text-accent-fg cursor-pointer"
+                        >
+                          {browsing ? '▾ Hide server folders' : '▸ Browse server folders'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowOpenProjectModal(false);
+                            setShowGitHubModal(true);
+                          }}
+                          className="inline-flex items-center gap-1 text-xs text-fg-subtle hover:text-accent-fg cursor-pointer"
+                        >
+                          <Icons.GitHub />
+                          <span>GitHub Repo…</span>
+                        </button>
+                      </div>
 
                       <div className="flex items-center gap-2">
                         <button
@@ -255,10 +275,10 @@ export function IdeDialogs() {
                           <div className="flex items-center gap-2 flex-shrink-0">
                             <button
                               type="button"
-                              onClick={() => loadDirectories('/mnt/c/Users')}
+                              onClick={() => loadDirectories('~')}
                               className="text-fg-soft hover:text-accent-fg hover:underline cursor-pointer"
                             >
-                              Host Home
+                              Home (~)
                             </button>
                             {browseDirData.parent_path && (
                               <button
@@ -297,6 +317,24 @@ export function IdeDialogs() {
                         )}
                       </div>
                     )}
+                  </div>
+
+                  <div className="space-y-2 pt-3 border-t border-line-subtle">
+                    <div className="text-xs font-medium text-fg-muted">Example Codebase</div>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenProject('test_codebases/ecommerce_platform', false)}
+                      className="w-full text-left px-3 py-2 rounded-control bg-canvas hover:bg-raised border border-accent/35 hover:border-accent text-xs transition-colors flex items-center justify-between gap-2 cursor-pointer"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Icons.Sparkles />
+                        <div className="min-w-0">
+                          <div className="font-semibold text-accent-fg">Ecommerce Platform (Demo Repo)</div>
+                          <div className="font-mono text-[11px] text-fg-subtle truncate">test_codebases/ecommerce_platform</div>
+                        </div>
+                      </div>
+                      <span className="text-[11px] font-mono text-fg-soft shrink-0">Open →</span>
+                    </button>
                   </div>
 
                   {recentProjects.length > 0 && (

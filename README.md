@@ -265,3 +265,33 @@ Archon/
 ├── experiments/classifier_eval/  # Layer classifier evaluation harness
 └── test_codebases/               # Sample codebases with seeded violations (e.g. ecommerce_platform)
 ```
+
+---
+
+## 8. Architecture, Technical Decisions & Trade-offs
+
+| Component | Design Choice | Alternative Considered | Rationale & Trade-off |
+|---|---|---|---|
+| **Dependency Graph Extraction** | Deterministic static AST (`conformance/extraction.py` -> `conformance/graph.py`, NetworkX DiGraph + Tarjan SCC cycles) | LLM-parsed dependency graph | Dependency graphs must be 100% reproducible; LLMs hallucinate imports while `ast.parse` is exact, at the cost of not tracing runtime `importlib` dynamics. |
+| **Ruleset Contract** | Portable Pydantic JSON (`.archon/ruleset.json`, `conformance/schemas.py`) | Hardcoded layer rules in Python | Allows any generated ArcGen architecture or custom repo contract to be versioned and audited identically without code edits. |
+| **Self-Healing Orchestration** | LangGraph sandbox loop (`conformance/healing/agent.py`) + Human-in-the-Loop `SEARCH`/`REPLACE` diff approval (`EditorPane.tsx`, `ConformancePanel.tsx`) | Single-shot unguarded LLM file rewrite | Sandboxed re-checking catches regressions before touching the real tree, and explicit Accept/Reject diff gates prevent unreviewed writes; slightly slower than blind auto-apply. |
+| **Architecture Evaluation** | Deterministic ATAM pattern scoring (`phase_b`) + blind multi-model Bias Jury (`arcgen_service/app/jury/`) | Single-model self-critique | Isolating jurors with `include_contents="none"` and blind judging avoids self-confirmation bias, trading extra API latency/tokens (toggleable via **Bias jury** switch). |
+| **Tool Exposure & Tracing** | MCP Server (`archon mcp serve`, `conformance/mcp_server.py`) + LangSmith RunTree/usage spans (`conformance/observability.py`, `arcgen_service/app/observability.py`) | Custom closed REST calls + plain print logs | External clients (Claude Code, Cursor) can inspect/heal repositories via standard MCP tools, and every step/LLM call/token/latency is observable in both UI and LangSmith. |
+
+---
+
+## 9. Known Limitations
+
+- **Cloud Rate Limits:** Free-tier Groq models (`openai/gpt-oss-20b` / `openai/gpt-oss-120b`) enforce an **8,000 TPM** limit; rapid consecutive multi-juror Bias Jury runs can trigger short HTTP 429 cooldowns (toggle **Bias jury** off or allow ~20–30s between full jury runs).
+- **Dynamic Imports:** Static AST parsing cannot resolve runtime reflection or computed `importlib.import_module(...)` targets.
+- **Stateless Cloud Demo Persistence:** On hosted Azure Container Apps, uploaded/cloned target repos and ephemeral workspace state reset across container cold starts (local `archon ui` or Docker volume mounts persist on disk).
+
+---
+
+## 10. AI-Assisted Development Notes
+
+AI coding tools accelerated UI, MCP, and pipeline scaffolding; every generated integration was verified against tests and real execution, including fixes where AI-generated code fell short:
+
+1. **Missing Base Method (`NotImplementedError`):** An AI-updated `ResilientLLMClient` inherited `BaseLLMClient` without overriding `generate_json()`, crashing ArcGen SRS normalization until implemented cleanly across failover tiers.
+2. **Groq 429 Regex Unit Mismatch & Token Burn:** Early retry handling matched `...s` but ignored millisecond retry windows (`try again in 667.5ms`), triggering unnecessary 15s-threshold model swaps while default hidden reasoning burned through Groq's 8k TPM bucket — fixed via `_parse_retry_after_seconds` (parsing both `ms` and `s`) and `_apply_groq_model_options` (`reasoning_effort="low"` on `gpt-oss` models).
+3. **Workspace Blueprint Path Drift:** Generated ArcGen architectures initially saved to `<WORKSPACE_ROOT>/architecture` while Conformance's `blueprints.py` scanned only `copilot_ide/architecture`; fixed by unifying multi-directory discovery (`scan_blueprints()`) and live `no-store` blueprint refreshes across Studio and IDE panels.

@@ -11,7 +11,23 @@ import type { ArchEdge, ArchNode } from './ArcGenStudio';
 
 // ── Stream event shapes (mirror app/jury/models.py) ─────────────────────────
 export interface ItemAnswer { item_id: string; passed: boolean; cited: string[]; rejected_cites: string[]; reason: string; counted: boolean }
-export interface JurorVerdict { juror: string; model: string; family: string; ok: boolean; error?: string | null; answers: ItemAnswer[]; seconds: number }
+export interface JurorVerdict {
+  juror: string;
+  model: string;
+  family: string;
+  ok: boolean;
+  error?: string | null;
+  answers: ItemAnswer[];
+  seconds: number;
+  input_tokens?: number;
+  output_tokens?: number;
+  total_tokens?: number;
+  reasoning_tokens?: number;
+  cached_tokens?: number;
+  duration_ms?: number;
+  provider?: string;
+  attempts?: number;
+}
 export interface ItemTally { item_id: string; question: string; severity: string; route: string; yes: number; no: number; uncited_no: number; abstain: number; failed: boolean; cited_counts: Record<string, number> }
 export interface CheckpointResult {
   checkpoint: 'normalization' | 'architecture'; attempt: number; passed: boolean; voting_jurors: number;
@@ -20,7 +36,15 @@ export interface CheckpointResult {
 export interface GraphDiff { nodes_added: string[]; nodes_removed: string[]; edges_added: string[]; edges_removed: string[]; style_changed?: string | null }
 export interface JuryGraph { project_name: string; style: string; nodes: ArchNode[]; edges: ArchEdge[]; mermaid?: string }
 export interface IterationRecord { version: number; reason: string; style: string; graph: JuryGraph; diff?: GraphDiff | null; result?: CheckpointResult | null }
-export interface JuryTrace { project_name: string; verdict: 'PASS' | 'FAIL' | 'NO_JURY' | 'SKIPPED'; generator_models: string[]; iterations: IterationRecord[]; pattern_stepdowns: string[]; notes: string[] }
+export interface JuryTrace {
+  project_name: string;
+  verdict: 'PASS' | 'FAIL' | 'NO_JURY' | 'SKIPPED';
+  generator_models: string[];
+  iterations: IterationRecord[];
+  pattern_stepdowns: string[];
+  notes: string[];
+  telemetry?: Record<string, unknown> | null;
+}
 
 interface Seat { seat: string; model: string; family: string }
 interface Replacement { model: string; family: string; by: string }
@@ -422,12 +446,21 @@ function Reviewers({ state }: { state: JuryState }) {
           const answers = state.sittings.flatMap(s => s.verdicts.filter(v => v.juror === j.seat));
           const failed = answers.filter(v => !v.ok);
           const silent = answers.length > 0 && failed.length === answers.length;
+          const totalIn = answers.reduce((acc, v) => acc + (v.input_tokens ?? 0), 0);
+          const totalOut = answers.reduce((acc, v) => acc + (v.output_tokens ?? 0), 0);
+          const totalTok = answers.reduce((acc, v) => acc + (v.total_tokens ?? 0), 0);
+          const totalSec = answers.reduce((acc, v) => acc + (v.seconds ?? 0), 0);
           return (
             <div key={j.seat} className={`px-2.5 py-1.5 rounded-control border text-xs ${silent ? 'border-warning/40 bg-warning/10' : 'border-line-strong bg-raised'}`}>
               <div className="font-medium text-fg-strong">{shortModel(j.model)}</div>
               <div className={silent ? 'text-warning-fg' : 'text-fg-subtle'}>
                 {silent ? `No answers: ${abstainHint(failed[0].error ?? '')}` : failed.length ? `Missed ${failed.length} of ${answers.length} checks` : `${j.family} family`}
               </div>
+              {answers.length > 0 && (
+                <div className="text-[10px] font-mono text-fg-subtle mt-0.5">
+                  {totalSec.toFixed(1)}s{totalTok > 0 ? ` · ↑${totalIn.toLocaleString()} ↓${totalOut.toLocaleString()} tok` : ''}
+                </div>
+              )}
             </div>
           );
         })}

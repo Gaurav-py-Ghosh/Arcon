@@ -323,6 +323,7 @@ export const ConformanceStudio: React.FC<ConformanceStudioProps> = ({ apiBase, i
       setFilterLayers(layersSet);
       setSelectedNode(null);
       setSelectedEdge(null);
+      setBlueprintsVersion(v => v + 1);
     } catch {
       // Orchestrator unreachable: keep any graph already on screen, else show the interactive preview
       setIsBackendOffline(true);
@@ -355,11 +356,21 @@ export const ConformanceStudio: React.FC<ConformanceStudioProps> = ({ apiBase, i
 
   // The bundled snapshot predates any ArcGen or imported ruleset, so ask the server for the current list
   // (bumping blueprintsVersion refetches it, e.g. after an import)
+  const lastBpFetchRef = useRef<number>(0);
+  const refreshBlueprintsIfStale = () => {
+    const now = Date.now();
+    if (now - lastBpFetchRef.current >= 1500) {
+      lastBpFetchRef.current = now;
+      setBlueprintsVersion(v => v + 1);
+    }
+  };
+
   useEffect(() => {
     let stale = false;
     const load = async () => {
       try {
-        const res = await fetch(`${apiBase}/api/conformance/blueprints`);
+        lastBpFetchRef.current = Date.now();
+        const res = await fetch(`${apiBase}/api/conformance/blueprints`, { cache: 'no-store' });
         if (!res.ok || stale) return;
         const data = (await res.json()) as { blueprints?: BlueprintInfo[]; issues?: BlueprintIssue[] };
         if (stale) return;
@@ -374,6 +385,22 @@ export const ConformanceStudio: React.FC<ConformanceStudioProps> = ({ apiBase, i
     load();
     return () => { stale = true; };
   }, [apiBase, blueprintsVersion]);
+
+  // Refresh blueprints list when returning to Conformance or when ArcGen saves/generates a blueprint
+  useEffect(() => {
+    const refreshBlueprints = () => setBlueprintsVersion(v => v + 1);
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === 'archon.blueprints.updated') refreshBlueprints();
+    };
+    window.addEventListener('storage', onStorage);
+    window.addEventListener('archon:blueprints-updated', refreshBlueprints);
+    window.addEventListener('focus', refreshBlueprints);
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('archon:blueprints-updated', refreshBlueprints);
+      window.removeEventListener('focus', refreshBlueprints);
+    };
+  }, []);
 
   const blueprintOptions: BlueprintInfo[] = blueprintList || auditData?.availableBlueprints || [
     { id: 'archon_architecture', name: 'Archon System Architecture', description: '' },
@@ -472,7 +499,7 @@ export const ConformanceStudio: React.FC<ConformanceStudioProps> = ({ apiBase, i
         <div className="flex items-center gap-3">
           <button
             onClick={() => setIsRailOpen(!isRailOpen)}
-            className="p-1.5 rounded border border-[#343434] hover:border-[#e8ff00] text-[#a0a0a0] hover:text-[#e8ff00] transition-colors"
+            className="p-1.5 rounded border border-line-strong hover:border-[#e8ff00] text-fg-muted hover:text-[#e8ff00] transition-colors cursor-pointer"
             title="Toggle Left Rail" aria-label="Toggle Left Rail"
           >
             <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -483,8 +510,8 @@ export const ConformanceStudio: React.FC<ConformanceStudioProps> = ({ apiBase, i
 
           <div className="flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-[#e8ff00] animate-pulse" />
-            <b className="font-mono text-xs tracking-wider text-white">ARCHON // CONFORMANCE STUDIO</b>
-            <span className="text-xs font-mono px-1.5 py-0.5 rounded bg-[#1f1f1e] text-[#8b8b86] uppercase">
+            <b className="font-mono text-xs tracking-wider text-fg-strong">ARCHON // CONFORMANCE STUDIO</b>
+            <span className="text-xs font-mono px-1.5 py-0.5 rounded bg-raised border border-line text-fg-muted uppercase">
               Reality Graph
             </span>
           </div>
@@ -500,14 +527,14 @@ export const ConformanceStudio: React.FC<ConformanceStudioProps> = ({ apiBase, i
               value={searchQuery}
               onChange={e => handleSearch(e.target.value)}
               onFocus={() => setIsSearchFocused(true)}
-              className="w-full bg-[#141413] border border-[#2b2b2a] focus:border-[#e8ff00] rounded px-3 py-1 text-xs font-mono text-white placeholder-[#5a5a58] outline-none transition-colors"
+              className="w-full bg-raised border border-line-strong focus:border-[#e8ff00] rounded px-3 py-1 text-xs font-mono text-fg-strong placeholder-fg-subtle outline-none transition-colors"
             />
-            <span className="absolute right-2 text-xs font-mono text-[#5a5a58] pointer-events-none">/</span>
+            <span className="absolute right-2 text-xs font-mono text-fg-subtle pointer-events-none">/</span>
           </div>
 
           {/* Search Results Dropdown */}
           {isSearchFocused && searchResults.length > 0 && (
-            <div className="absolute top-9 left-0 right-0 bg-[#0e0e0d] border border-[#343434] rounded shadow-2xl z-50 max-h-60 overflow-y-auto">
+            <div className="absolute top-9 left-0 right-0 bg-surface border border-line-strong rounded shadow-2xl z-50 max-h-60 overflow-y-auto">
               {searchResults.map(n => (
                 <button
                   key={n.id}
@@ -518,49 +545,73 @@ export const ConformanceStudio: React.FC<ConformanceStudioProps> = ({ apiBase, i
                     setIsSearchFocused(false);
                     setSearchQuery('');
                   }}
-                  className="w-full px-3 py-2 text-left hover:bg-[#1a1a19] flex items-center justify-between border-b border-[#1f1f1e] last:border-0"
+                  className="w-full px-3 py-2 text-left hover:bg-raised flex items-center justify-between border-b border-line last:border-0"
                 >
                   <div className="flex items-center gap-2">
                     <span className="w-2 h-2 rounded-full" style={{ backgroundColor: n.color }} />
-                    <span className="font-mono text-xs text-white">{n.label}</span>
+                    <span className="font-mono text-xs text-fg-strong">{n.label}</span>
                   </div>
-                  <span className="text-xs font-mono text-[#8b8b86]">{n.layer}</span>
+                  <span className="text-xs font-mono text-fg-muted">{n.layer}</span>
                 </button>
               ))}
             </div>
           )}
         </div>
 
-        {/* Target Project Path Selector */}
-        <div className="flex items-center gap-1.5 bg-[#141413] border border-[#2b2b2a] rounded px-2.5 py-1">
-          <span className="text-xs font-mono text-[#8b8b86]"><Glyph name="folder" /> PATH:</span>
-          <input
-            type="text"
-            placeholder={ideProject ? `IDE project: ${ideProject.name}` : 'Default: Workspace Root'}
-            value={targetPath}
-            onChange={e => setTargetPath(e.target.value)}
-            onKeyDown={e => e.key === 'Enter' && runAudit(undefined, targetPath)}
-            className="w-40 sm:w-56 lg:w-72 bg-transparent text-xs font-mono text-[#e8ff00] placeholder-[#5a5a58] outline-none"
-            title="Empty = the project open in the IDE. Or paste a folder path, or a github.com/owner/repo URL (cloned into test_codebases/imported). Press Enter to scan."
-          />
-          {targetPath && (
+        {/* Target Project Path Selector & Demo Switcher */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex items-center gap-1.5 bg-raised border border-line-strong rounded px-2.5 py-1">
+            <span className="text-xs font-mono text-fg-muted"><Glyph name="folder" /> PATH:</span>
+            <input
+              type="text"
+              placeholder={ideProject ? `IDE project: ${ideProject.name}` : 'Default: Workspace Root'}
+              value={targetPath}
+              onChange={e => setTargetPath(e.target.value)}
+              onKeyDown={e => e.key === 'Enter' && runAudit(undefined, targetPath)}
+              className="w-36 sm:w-48 lg:w-64 bg-transparent text-xs font-mono text-[#e8ff00] placeholder-fg-subtle outline-none"
+              title="Empty = the project open in the IDE. Or paste a folder path, or a github.com/owner/repo URL. Press Enter to scan."
+            />
+            {targetPath && (
+              <button
+                onClick={() => {
+                  setTargetPath('');
+                  runAudit(undefined, '');
+                }}
+                className="text-xs font-mono text-fg-muted hover:text-fg-strong cursor-pointer"
+                title="Reset to Workspace Root" aria-label="Reset to Workspace Root"
+              >
+                ✕
+              </button>
+            )}
             <button
-              onClick={() => {
-                setTargetPath('');
-                runAudit(undefined, '');
-              }}
-              className="text-xs font-mono text-[#8b8b86] hover:text-white"
-              title="Reset to Workspace Root" aria-label="Reset to Workspace Root"
+              onClick={() => runAudit(selectedBlueprintId, targetPath)}
+              className="px-2 py-0.5 rounded bg-[#e8ff00]/15 hover:bg-[#e8ff00] text-[#e8ff00] hover:text-black font-mono text-xs font-bold border border-[#e8ff00]/45 transition-all cursor-pointer"
+              title="Scan this codebase folder"
             >
-              ✕
+              SCAN
             </button>
-          )}
+          </div>
+
           <button
-            onClick={() => runAudit(selectedBlueprintId, targetPath)}
-            className="px-2 py-0.5 rounded bg-[#e8ff00]/15 hover:bg-[#e8ff00] text-[#e8ff00] hover:text-black font-mono text-xs font-bold border border-[#e8ff00]/40 transition-all cursor-pointer"
-            title="Scan this codebase folder"
+            type="button"
+            onClick={() => {
+              const demoPath = 'test_codebases/ecommerce_platform';
+              const nextBp =
+                selectedBlueprintId === 'archon_architecture'
+                  ? 'clean_architecture'
+                  : selectedBlueprintId;
+              setTargetPath(demoPath);
+              setSelectedBlueprintId(nextBp);
+              runAudit(nextBp, demoPath);
+            }}
+            className={`px-2 py-1 rounded text-xs font-mono border transition-colors cursor-pointer ${
+              targetPath.includes('ecommerce_platform')
+                ? 'bg-selected border-accent text-accent-fg font-semibold'
+                : 'bg-raised border-line-strong text-fg-soft hover:border-accent/60 hover:text-accent-fg'
+            }`}
+            title="Scan the seeded Ecommerce Platform demo repo (test_codebases/ecommerce_platform)"
           >
-            SCAN
+            Ecommerce Demo
           </button>
         </div>
         </div>
@@ -568,14 +619,16 @@ export const ConformanceStudio: React.FC<ConformanceStudioProps> = ({ apiBase, i
         {/* Row 2: blueprint, classifier, GPU, audit controls (wraps on narrow screens) */}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <div className="flex items-center gap-1.5">
-            <span className="text-xs font-mono text-[#8b8b86]">Blueprint:</span>
+            <span className="text-xs font-mono text-fg-muted">Blueprint:</span>
             <select
               value={selectedBlueprintId}
+              onFocus={refreshBlueprintsIfStale}
+              onMouseDown={refreshBlueprintsIfStale}
               onChange={e => {
                 setSelectedBlueprintId(e.target.value);
                 runAudit(e.target.value, targetPath);
               }}
-              className="bg-[#141413] border border-[#2b2b2a] text-white text-xs font-mono rounded px-2.5 py-1 outline-none focus:border-[#e8ff00]"
+              className="bg-raised border border-line-strong text-fg-strong text-xs font-mono rounded px-2.5 py-1 outline-none focus:border-[#e8ff00]"
             >
               {BLUEPRINT_GROUPS.map(group => {
                 const items = blueprintOptions.filter(b => (b.source || 'shared_fixtures') === group.source);
@@ -601,7 +654,7 @@ export const ConformanceStudio: React.FC<ConformanceStudioProps> = ({ apiBase, i
             />
             {blueprintIssues.length > 0 && (
               <span
-                className="text-xs font-mono text-[#f5a524] cursor-help"
+                className="text-xs font-mono text-warning-fg cursor-help"
                 title={blueprintIssues.map(i => `${i.file}: ${i.errors.join('; ')}`).join('\n')}
               >
                 {blueprintIssues.length} ruleset file{blueprintIssues.length > 1 ? 's' : ''} skipped
@@ -611,7 +664,7 @@ export const ConformanceStudio: React.FC<ConformanceStudioProps> = ({ apiBase, i
 
           {/* Layer classifier for modules the blueprint's patterns don't match */}
           <div className="flex items-center gap-1.5">
-            <span className="text-xs font-mono text-[#8b8b86]">Classifier:</span>
+            <span className="text-xs font-mono text-fg-muted">Classifier:</span>
             <select
               value={classifier}
               onChange={e => {
@@ -619,7 +672,7 @@ export const ConformanceStudio: React.FC<ConformanceStudioProps> = ({ apiBase, i
                 runAudit(selectedBlueprintId, targetPath, e.target.value as ClassifierId);
               }}
               title="Kev-9B runs on the college GPU; if it is down the audit falls back to Groq"
-              className="bg-[#141413] border border-[#2b2b2a] text-white text-xs font-mono rounded px-2.5 py-1 outline-none focus:border-[#e8ff00]"
+              className="bg-raised border border-line-strong text-fg-strong text-xs font-mono rounded px-2.5 py-1 outline-none focus:border-[#e8ff00]"
             >
               <option value="heuristic">Keyword rules (offline)</option>
               <option value="kev-efficient">Kev-9B: token-efficient (F1 0.79)</option>

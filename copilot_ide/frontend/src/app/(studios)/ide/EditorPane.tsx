@@ -211,7 +211,7 @@ export function EditorPane() {
             <h3 className="text-lg font-semibold text-fg mb-1">No folder open</h3>
             <p className="text-sm text-fg-muted mb-5">Open a folder or a GitHub repository to start.</p>
 
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center justify-center gap-3">
               <button
                 onClick={() => {
                   setProjectPathInput('');
@@ -228,6 +228,13 @@ export function EditorPane() {
               >
                 <Icons.GitHub />
                 <span>Open from GitHub</span>
+              </button>
+              <button
+                onClick={() => handleOpenProject('test_codebases/ecommerce_platform', false)}
+                className="bg-raised hover:bg-overlay text-accent-fg border border-accent/40 hover:border-accent px-4 py-2 rounded-control text-sm transition-all cursor-pointer font-medium flex items-center gap-2"
+              >
+                <Icons.Sparkles />
+                <span>Ecommerce Demo</span>
               </button>
             </div>
 
@@ -297,6 +304,12 @@ export function EditorPane() {
                   className="text-fg-muted hover:text-fg-strong transition-colors cursor-pointer"
                 >
                   Open from GitHub
+                </button>
+                <button
+                  onClick={() => handleOpenProject('test_codebases/ecommerce_platform', false)}
+                  className="text-accent-fg hover:text-fg-strong transition-colors cursor-pointer"
+                >
+                  Ecommerce Demo
                 </button>
                 <button
                   onClick={() => handleOpenFile('README.md')}

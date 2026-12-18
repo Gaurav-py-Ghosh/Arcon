@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from pathlib import Path
 from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 
@@ -16,6 +17,11 @@ from conformance.platform_config import (
     load_platform_config,
     load_workspace_session,
     normalize_runtime_url,
+)
+from conformance.observability import (
+    trace_llm_call,
+    update_llm_tokens,
+    is_tracing_enabled,
 )
 
 VALID_CLOUD_MODELS: Dict[str, List[str]] = {
@@ -37,6 +43,29 @@ PREFIX_CLOUD_PROVIDERS: Tuple[str, ...] = (
 )
 
 _NO_NATIVE_TOOLS_MODELS: set[str] = set()
+
+
+def _normalize_usage(
+    prompt_tokens: Any = 0,
+    completion_tokens: Any = 0,
+    total_tokens: Any = None,
+) -> Dict[str, int]:
+    """Normalize provider-specific token counters into prompt/completion/total integers."""
+    try:
+        p = max(0, int(prompt_tokens or 0))
+    except (TypeError, ValueError):
+        p = 0
+    try:
+        c = max(0, int(completion_tokens or 0))
+    except (TypeError, ValueError):
+        c = 0
+    try:
+        t = max(0, int(total_tokens)) if total_tokens is not None else (p + c)
+    except (TypeError, ValueError):
+        t = p + c
+    if t == 0 and (p or c):
+        t = p + c
+    return {"prompt_tokens": p, "completion_tokens": c, "total_tokens": t}
 
 
 def probe_local_endpoint(
@@ -307,161 +336,204 @@ async def stream_chat(
         yield {"error": f"No API key configured for '{provider}'. Run `archon models set-key {provider}`."}
         return
 
-    try:
-        async with httpx.AsyncClient(transport=transport, timeout=None) as client:
-            if kind == "ollama":
-                async with client.stream(
-                    "POST",
-                    f"{base_url}/api/chat",
-                    json={
+    # Trace the streaming LLM call with LangSmith
+    with trace_llm_call(provider, model, role) as rt:
+        try:
+            async with httpx.AsyncClient(transport=transport, timeout=None) as client:
+                if kind == "ollama":
+                    async with client.stream(
+                        "POST",
+                        f"{base_url}/api/chat",
+                        json={
+                            "model": model,
+                            "messages": messages,
+                            "stream": True,
+                            "options": {"temperature": temperature},
+                        },
+                    ) as response:
+                        if response.status_code != 200:
+                            err = (await response.aread()).decode("utf-8", errors="replace")
+                            yield {"error": _extract_error(err, response.status_code)}
+                            return
+                        async for line in response.aiter_lines():
+                            if not line.strip():
+                                continue
+                            try:
+                                chunk = json.loads(line)
+                                tok = (chunk.get("message") or {}).get("content", "")
+                                if tok:
+                                    yield {"token": tok}
+                                if chunk.get("done"):
+                                    u = _normalize_usage(chunk.get("prompt_eval_count"), chunk.get("eval_count"))
+                                    if rt and u["total_tokens"]:
+                                        update_llm_tokens(rt, u["prompt_tokens"], u["completion_tokens"], model=model, provider=provider)
+                                    yield {"done": True}
+                                    return
+                            except json.JSONDecodeError:
+                                continue
+                        yield {"done": True}
+                        return
+
+                if kind in ("openai_compat", "openai", "groq", "openrouter", "freellmapi"):
+                    endpoint_map = {
+                        "openai": "https://api.openai.com/v1/chat/completions",
+                        "groq": "https://api.groq.com/openai/v1/chat/completions",
+                        "openrouter": f"{base_url or 'https://openrouter.ai/api/v1'}/chat/completions",
+                        "freellmapi": f"{base_url}/chat/completions",
+                        "openai_compat": f"{base_url}/chat/completions",
+                    }
+                    endpoint = endpoint_map[kind]
+                    headers = {"Content-Type": "application/json"}
+                    if api_key:
+                        headers["Authorization"] = f"Bearer {api_key}"
+                    chat_payload: Dict[str, Any] = {
                         "model": model,
                         "messages": messages,
                         "stream": True,
-                        "options": {"temperature": temperature},
-                    },
-                ) as response:
-                    if response.status_code != 200:
-                        err = (await response.aread()).decode("utf-8", errors="replace")
-                        yield {"error": _extract_error(err, response.status_code)}
-                        return
-                    async for line in response.aiter_lines():
-                        if not line.strip():
-                            continue
-                        try:
-                            chunk = json.loads(line)
-                            tok = (chunk.get("message") or {}).get("content", "")
-                            if tok:
-                                yield {"token": tok}
-                            if chunk.get("done"):
-                                yield {"done": True}
-                                return
-                        except json.JSONDecodeError:
-                            continue
-                    yield {"done": True}
-                    return
-
-            if kind in ("openai_compat", "openai", "groq", "openrouter", "freellmapi"):
-                endpoint_map = {
-                    "openai": "https://api.openai.com/v1/chat/completions",
-                    "groq": "https://api.groq.com/openai/v1/chat/completions",
-                    "openrouter": f"{base_url or 'https://openrouter.ai/api/v1'}/chat/completions",
-                    "freellmapi": f"{base_url}/chat/completions",
-                    "openai_compat": f"{base_url}/chat/completions",
-                }
-                endpoint = endpoint_map[kind]
-                headers = {"Content-Type": "application/json"}
-                if api_key:
-                    headers["Authorization"] = f"Bearer {api_key}"
-                async with client.stream(
-                    "POST",
-                    endpoint,
-                    headers=headers,
-                    json={"model": model, "messages": messages, "stream": True, "temperature": temperature},
-                ) as response:
-                    if response.status_code != 200:
-                        err = (await response.aread()).decode("utf-8", errors="replace")
-                        yield {"error": _extract_error(err, response.status_code)}
-                        return
-                    async for line in response.aiter_lines():
-                        if line.startswith("data: ") and line.strip() != "data: [DONE]":
-                            try:
-                                chunk = json.loads(line[6:])
-                                choices = chunk.get("choices") or []
-                                tok = (choices[0].get("delta", {}) if choices else {}).get("content", "")
-                                if tok:
-                                    yield {"token": tok}
-                            except (json.JSONDecodeError, IndexError):
-                                continue
-                    yield {"done": True}
-                    return
-
-            if kind == "anthropic":
-                system_text = "\n\n".join(m["content"] for m in messages if m.get("role") == "system").strip()
-                chat_msgs = [m for m in messages if m.get("role") != "system"]
-                payload: Dict[str, Any] = {
-                    "model": model,
-                    "max_tokens": 8192,
-                    "messages": chat_msgs,
-                    "stream": True,
-                    "temperature": temperature,
-                }
-                if system_text:
-                    payload["system"] = system_text
-                async with client.stream(
-                    "POST",
-                    "https://api.anthropic.com/v1/messages",
-                    headers={
-                        "x-api-key": api_key,
-                        "anthropic-version": "2023-06-01",
-                        "Content-Type": "application/json",
-                    },
-                    json=payload,
-                ) as response:
-                    if response.status_code != 200:
-                        err = (await response.aread()).decode("utf-8", errors="replace")
-                        yield {"error": _extract_error(err, response.status_code)}
-                        return
-                    async for line in response.aiter_lines():
-                        if line.startswith("data: "):
-                            try:
-                                chunk = json.loads(line[6:])
-                                if chunk.get("type") == "content_block_delta":
-                                    tok = (chunk.get("delta") or {}).get("text", "")
+                        "temperature": temperature,
+                    }
+                    if kind in ("openai", "groq"):
+                        chat_payload["stream_options"] = {"include_usage": True}
+                    async with client.stream(
+                        "POST",
+                        endpoint,
+                        headers=headers,
+                        json=chat_payload,
+                    ) as response:
+                        if response.status_code != 200:
+                            err = (await response.aread()).decode("utf-8", errors="replace")
+                            yield {"error": _extract_error(err, response.status_code)}
+                            return
+                        stream_usage = _normalize_usage()
+                        async for line in response.aiter_lines():
+                            if line.startswith("data: ") and line.strip() != "data: [DONE]":
+                                try:
+                                    chunk = json.loads(line[6:])
+                                    choices = chunk.get("choices") or []
+                                    tok = (choices[0].get("delta", {}) if choices else {}).get("content", "")
                                     if tok:
                                         yield {"token": tok}
-                            except json.JSONDecodeError:
-                                continue
-                    yield {"done": True}
-                    return
-
-            if kind in ("gemini", "omnikey"):
-                system_text = "\n\n".join(m["content"] for m in messages if m.get("role") == "system").strip()
-                chat_msgs = [m for m in messages if m.get("role") != "system"]
-                contents = [
-                    {
-                        "role": "user" if m.get("role") == "user" else "model",
-                        "parts": [{"text": m.get("content", "")}],
-                    }
-                    for m in chat_msgs
-                ] or [{"role": "user", "parts": [{"text": "Hello"}]}]
-                gem_payload: Dict[str, Any] = {
-                    "contents": contents,
-                    "generationConfig": {"temperature": temperature},
-                }
-                if system_text:
-                    gem_payload["systemInstruction"] = {"parts": [{"text": system_text}]}
-
-                if kind == "omnikey":
-                    ok_base = base_url or "https://omnikey-ai-unified-key-manager.onrender.com/v1beta"
-                    endpoint = f"{ok_base}/models/{model}:streamGenerateContent?alt=sse&key={api_key}"
-                else:
-                    endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse"
-                async with client.stream(
-                    "POST",
-                    endpoint,
-                    headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
-                    json=gem_payload,
-                ) as response:
-                    if response.status_code != 200:
-                        err = (await response.aread()).decode("utf-8", errors="replace")
-                        yield {"error": _extract_error(err, response.status_code)}
+                                    raw_u = chunk.get("usage")
+                                    if isinstance(raw_u, dict):
+                                        stream_usage = _normalize_usage(
+                                            raw_u.get("prompt_tokens"),
+                                            raw_u.get("completion_tokens"),
+                                            raw_u.get("total_tokens"),
+                                        )
+                                except (json.JSONDecodeError, IndexError):
+                                    continue
+                        if rt and stream_usage["total_tokens"]:
+                            update_llm_tokens(rt, stream_usage["prompt_tokens"], stream_usage["completion_tokens"], model=model, provider=provider)
+                        yield {"done": True}
                         return
-                    async for line in response.aiter_lines():
-                        if line.startswith("data: "):
-                            try:
-                                chunk = json.loads(line[6:])
-                                cands = chunk.get("candidates") or []
-                                if cands:
-                                    for part in (cands[0].get("content") or {}).get("parts") or []:
-                                        tok = part.get("text", "")
+
+                if kind == "anthropic":
+                    system_text = "\n\n".join(m["content"] for m in messages if m.get("role") == "system").strip()
+                    chat_msgs = [m for m in messages if m.get("role") != "system"]
+                    payload: Dict[str, Any] = {
+                        "model": model,
+                        "max_tokens": 8192,
+                        "messages": chat_msgs,
+                        "stream": True,
+                        "temperature": temperature,
+                    }
+                    if system_text:
+                        payload["system"] = system_text
+                    async with client.stream(
+                        "POST",
+                        "https://api.anthropic.com/v1/messages",
+                        headers={
+                            "x-api-key": api_key,
+                            "anthropic-version": "2023-06-01",
+                            "Content-Type": "application/json",
+                        },
+                        json=payload,
+                    ) as response:
+                        if response.status_code != 200:
+                            err = (await response.aread()).decode("utf-8", errors="replace")
+                            yield {"error": _extract_error(err, response.status_code)}
+                            return
+                        ant_in, ant_out = 0, 0
+                        async for line in response.aiter_lines():
+                            if line.startswith("data: "):
+                                try:
+                                    chunk = json.loads(line[6:])
+                                    ctype = chunk.get("type")
+                                    if ctype == "message_start":
+                                        u = (chunk.get("message") or {}).get("usage") or {}
+                                        ant_in = int(u.get("input_tokens") or ant_in)
+                                    elif ctype == "message_delta":
+                                        u = chunk.get("usage") or {}
+                                        ant_out = int(u.get("output_tokens") or ant_out)
+                                    elif ctype == "content_block_delta":
+                                        tok = (chunk.get("delta") or {}).get("text", "")
                                         if tok:
                                             yield {"token": tok}
-                            except (json.JSONDecodeError, IndexError):
-                                continue
-                    yield {"done": True}
-                    return
-    except Exception as exc:
-        yield {"error": f"{provider} error: {exc}"}
+                                except json.JSONDecodeError:
+                                    continue
+                        if rt and (ant_in or ant_out):
+                            update_llm_tokens(rt, ant_in, ant_out, model=model, provider=provider)
+                        yield {"done": True}
+                        return
+
+                if kind in ("gemini", "omnikey"):
+                    system_text = "\n\n".join(m["content"] for m in messages if m.get("role") == "system").strip()
+                    chat_msgs = [m for m in messages if m.get("role") != "system"]
+                    contents = [
+                        {
+                            "role": "user" if m.get("role") == "user" else "model",
+                            "parts": [{"text": m.get("content", "")}],
+                        }
+                        for m in chat_msgs
+                    ] or [{"role": "user", "parts": [{"text": "Hello"}]}]
+                    gem_payload: Dict[str, Any] = {
+                        "contents": contents,
+                        "generationConfig": {"temperature": temperature},
+                    }
+                    if system_text:
+                        gem_payload["systemInstruction"] = {"parts": [{"text": system_text}]}
+
+                    if kind == "omnikey":
+                        ok_base = base_url or "https://omnikey-ai-unified-key-manager.onrender.com/v1beta"
+                        endpoint = f"{ok_base}/models/{model}:streamGenerateContent?alt=sse&key={api_key}"
+                    else:
+                        endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse"
+                    async with client.stream(
+                        "POST",
+                        endpoint,
+                        headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
+                        json=gem_payload,
+                    ) as response:
+                        if response.status_code != 200:
+                            err = (await response.aread()).decode("utf-8", errors="replace")
+                            yield {"error": _extract_error(err, response.status_code)}
+                            return
+                        gem_usage = _normalize_usage()
+                        async for line in response.aiter_lines():
+                            if line.startswith("data: "):
+                                try:
+                                    chunk = json.loads(line[6:])
+                                    cands = chunk.get("candidates") or []
+                                    if cands:
+                                        for part in (cands[0].get("content") or {}).get("parts") or []:
+                                            tok = part.get("text", "")
+                                            if tok:
+                                                yield {"token": tok}
+                                    um = chunk.get("usageMetadata")
+                                    if isinstance(um, dict):
+                                        gem_usage = _normalize_usage(
+                                            um.get("promptTokenCount"),
+                                            um.get("candidatesTokenCount"),
+                                            um.get("totalTokenCount"),
+                                        )
+                                except (json.JSONDecodeError, IndexError):
+                                    continue
+                        if rt and gem_usage["total_tokens"]:
+                            update_llm_tokens(rt, gem_usage["prompt_tokens"], gem_usage["completion_tokens"], model=model, provider=provider)
+                        yield {"done": True}
+                        return
+        except Exception as exc:
+            yield {"error": f"{provider} error: {exc}"}
 
 
 def _flatten_tool_messages_for_text(messages: List[Dict[str, Any]]) -> List[Dict[str, str]]:
@@ -565,10 +637,14 @@ async def complete_agent_step(
                 data = resp.json()
                 msg_obj = data.get("message") or {}
                 calls = _normalize_tool_calls_openai(msg_obj.get("tool_calls")) if native else []
+                usage = _normalize_usage(data.get("prompt_eval_count"), data.get("eval_count"))
                 return 200, {
                     "content": str(msg_obj.get("content") or ""),
                     "tool_calls": calls,
                     "used_native_tools": native,
+                    "usage": usage,
+                    "provider": provider,
+                    "model": model,
                     "error": None,
                 }
 
@@ -596,13 +672,23 @@ async def complete_agent_step(
                 resp = await client.post(endpoint, headers=headers, json=payload)
                 if resp.status_code != 200:
                     return resp.status_code, {"error": _extract_error(resp.text, resp.status_code)}
-                choices = resp.json().get("choices") or []
+                raw_data = resp.json()
+                choices = raw_data.get("choices") or []
                 msg_obj = (choices[0].get("message") or {}) if choices else {}
                 calls = _normalize_tool_calls_openai(msg_obj.get("tool_calls")) if native else []
+                raw_usage = raw_data.get("usage") or {}
+                usage = _normalize_usage(
+                    raw_usage.get("prompt_tokens"),
+                    raw_usage.get("completion_tokens"),
+                    raw_usage.get("total_tokens"),
+                )
                 return 200, {
                     "content": str(msg_obj.get("content") or ""),
                     "tool_calls": calls,
                     "used_native_tools": native,
+                    "usage": usage,
+                    "provider": provider,
+                    "model": model,
                     "error": None,
                 }
 
@@ -688,10 +774,15 @@ async def complete_agent_step(
                             "name": str(blk.get("name") or ""),
                             "arguments": blk.get("input") if isinstance(blk.get("input"), dict) else {},
                         })
+                raw_usage = data.get("usage") or {}
+                usage = _normalize_usage(raw_usage.get("input_tokens"), raw_usage.get("output_tokens"))
                 return 200, {
                     "content": "\n".join(text_parts),
                     "tool_calls": calls,
                     "used_native_tools": native,
+                    "usage": usage,
+                    "provider": provider,
+                    "model": model,
                     "error": None,
                 }
 
@@ -780,26 +871,64 @@ async def complete_agent_step(
                             "name": str(fc.get("name") or ""),
                             "arguments": fc.get("args") if isinstance(fc.get("args"), dict) else {},
                         })
+            um = data.get("usageMetadata") or {}
+            usage = _normalize_usage(
+                um.get("promptTokenCount"),
+                um.get("candidatesTokenCount"),
+                um.get("totalTokenCount"),
+            )
             return 200, {
                 "content": "\n".join(text_parts),
                 "tool_calls": calls,
                 "used_native_tools": native,
+                "usage": usage,
+                "provider": provider,
+                "model": model,
                 "error": None,
             }
 
     try:
-        status, res = await _attempt(use_native)
-        if status in (400, 404, 422, 501) and use_native:
-            _NO_NATIVE_TOOLS_MODELS.add(model_key)
-            _status2, res2 = await _attempt(False)
-            return res2
-        if status != 200:
-            return {
-                "content": "",
-                "tool_calls": [],
-                "used_native_tools": use_native,
-                "error": res.get("error") or f"HTTP {status}",
-            }
-        return res
+        # Trace the LLM call with LangSmith
+        with trace_llm_call(provider, model, role) as rt:
+            t_call = time.perf_counter()
+            status, res = await _attempt(use_native)
+            if status in (400, 404, 422, 501) and use_native:
+                _NO_NATIVE_TOOLS_MODELS.add(model_key)
+                t_retry = time.perf_counter()
+                _status2, res2 = await _attempt(False)
+                if isinstance(res2, dict):
+                    res2["latency_ms"] = int((time.perf_counter() - t_retry) * 1000)
+                    usage = res2.get("usage") or res2.get("token_usage")
+                    if rt and usage:
+                        update_llm_tokens(
+                            rt,
+                            usage.get("prompt_tokens", 0),
+                            usage.get("completion_tokens", 0),
+                            model=model,
+                            provider=provider,
+                        )
+                return res2
+            if status != 200:
+                return {
+                    "content": "",
+                    "tool_calls": [],
+                    "used_native_tools": use_native,
+                    "provider": provider,
+                    "model": model,
+                    "latency_ms": int((time.perf_counter() - t_call) * 1000),
+                    "error": res.get("error") or f"HTTP {status}",
+                }
+            if isinstance(res, dict):
+                res["latency_ms"] = int((time.perf_counter() - t_call) * 1000)
+                usage = res.get("usage") or res.get("token_usage")
+                if rt and usage:
+                    update_llm_tokens(
+                        rt,
+                        usage.get("prompt_tokens", 0),
+                        usage.get("completion_tokens", 0),
+                        model=model,
+                        provider=provider,
+                    )
+            return res
     except Exception as exc:
         return {"content": "", "tool_calls": [], "used_native_tools": use_native, "error": f"{provider} error: {exc}"}

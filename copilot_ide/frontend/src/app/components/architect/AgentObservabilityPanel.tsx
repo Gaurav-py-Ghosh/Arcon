@@ -34,6 +34,24 @@ const STATUS_META: Record<StageStatus, { label: string; dot: string; badge: stri
 };
 
 const fmtOffset = (ms: number) => `+${(ms / 1000).toFixed(2).padStart(5, '0')}s`;
+const fmtDuration = (ms?: number) => {
+  if (ms === undefined) return '—';
+  if (ms <= 0) return '< 1ms';
+  return ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(2)}s`;
+};
+const fmtTok = (n: number) => n.toLocaleString();
+const fmtStepTitle = (raw: string) => {
+  if (raw === 'jury.aggregate.normalization') return 'Tally · normalization';
+  if (raw === 'jury.aggregate.architecture') return 'Tally · architecture';
+  if (raw === 'jury.select_panel') return 'Select Jury Panel';
+  return raw;
+};
+const statusGlyph = (status: string) => {
+  if (status === 'passed' || status === 'done') return <span className="text-success-fg">✓</span>;
+  if (status === 'retrying') return <span className="text-warning-fg">↻</span>;
+  if (status === 'error') return <span className="text-danger-fg">✗</span>;
+  return <span className="text-fg-subtle">•</span>;
+};
 
 export function AgentObservabilityPanel({
   state,
@@ -42,7 +60,7 @@ export function AgentObservabilityPanel({
 }: AgentObservabilityPanelProps) {
   const [channelFilter, setChannelFilter] = useState<'ALL' | LiveChannel>('ALL');
   const [autoScroll, setAutoScroll] = useState<boolean>(true);
-  const [rightTab, setRightTab] = useState<'tools' | 'state'>('tools');
+  const [rightTab, setRightTab] = useState<'steps' | 'tools' | 'state'>('steps');
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const logEndRef = useRef<HTMLDivElement>(null);
 
@@ -72,6 +90,7 @@ export function AgentObservabilityPanel({
 
   const pipelineAgents = state.agents.filter(a => a.group === 'pipeline');
   const jurorAgents = state.agents.filter(a => a.group === 'juror');
+  const totalStepDurationMs = state.steps.reduce((acc, s) => acc + Math.max(0, s.durationMs), 0);
 
   return (
     <div className="flex-1 flex flex-col gap-3 min-h-0 overflow-y-auto pr-1 custom-scrollbar">
@@ -97,8 +116,29 @@ export function AgentObservabilityPanel({
             </span>
             <span className="text-xs font-mono text-fg-subtle">job:{state.jobId}</span>
             <span className="px-2 py-0.5 rounded-control bg-raised border border-line text-xs font-mono text-ai">
-              ArcGen Phase B + Google ADK Jury
+              {state.kind === 'plain' ? 'ArcGen Direct Pipeline' : 'ArcGen Phase B + Google ADK Jury'}
             </span>
+            {state.langsmith.enabled ? (
+              state.langsmith.url ? (
+                <a
+                  href={state.langsmith.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-2 py-0.5 rounded-control bg-success/15 border border-success/40 text-xs font-mono text-success-fg hover:brightness-110"
+                  title="Open run trace in LangSmith"
+                >
+                  LangSmith · {state.langsmith.project || 'archon'} ↗
+                </a>
+              ) : (
+                <span className="px-2 py-0.5 rounded-control bg-success/15 border border-success/40 text-xs font-mono text-success-fg">
+                  LangSmith · {state.langsmith.project || 'archon'}
+                </span>
+              )
+            ) : (
+              <span className="px-2 py-0.5 rounded-control bg-raised border border-line text-xs font-mono text-fg-subtle">
+                LangSmith: off
+              </span>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5 font-mono text-xs">
@@ -128,8 +168,11 @@ export function AgentObservabilityPanel({
           </div>
           <div className="flex flex-wrap items-center gap-3 text-fg-muted shrink-0">
             <span>Elapsed <strong className="text-fg-strong">{(liveElapsedMs / 1000).toFixed(1)}s</strong></span>
-            <span>Events <strong className="text-fg-strong">{state.logs.length}</strong></span>
-            <span>Tool / Check Calls <strong className="text-success-fg">{state.tools.length}</strong></span>
+            <span>In <strong className="text-info">{fmtTok(state.totals.inputTokens)}</strong></span>
+            <span>Out <strong className="text-accent-fg">{fmtTok(state.totals.outputTokens)}</strong></span>
+            <span>Total <strong className="text-fg-strong">{fmtTok(state.totals.totalTokens)} tok</strong></span>
+            <span>LLM <strong className="text-fg-strong">{state.totals.llmCalls}</strong></span>
+            <span>Checks <strong className="text-success-fg">{state.tools.length}</strong></span>
             <span>Round <strong className="text-info">v{state.state.round}</strong></span>
             <span>Verdict <strong className="text-fg-strong">{state.state.verdict}</strong></span>
           </div>
@@ -164,7 +207,18 @@ export function AgentObservabilityPanel({
                   <div className="text-[11px] text-fg-muted font-mono truncate mt-1" title={agent.action}>
                     {agent.action}
                   </div>
-                  <div className="text-[10px] font-mono text-fg-subtle mt-1 truncate">{agent.role}</div>
+                  <div className="flex items-center justify-between gap-2 text-[10px] font-mono text-fg-subtle mt-1">
+                    <span className="truncate" title={agent.model || agent.role}>
+                      {agent.model ? `${agent.model}` : agent.role}
+                    </span>
+                    <span className="shrink-0 text-fg-muted">
+                      {agent.totalTokens > 0
+                        ? `↑${fmtTok(agent.inputTokens)} ↓${fmtTok(agent.outputTokens)} · ${fmtDuration(agent.durationMs)}`
+                        : agent.durationMs !== undefined
+                        ? `0 tok · ${fmtDuration(agent.durationMs)}`
+                        : ''}
+                    </span>
+                  </div>
                 </div>
               );
             })}
@@ -207,9 +261,16 @@ export function AgentObservabilityPanel({
                     <div className="text-[11px] text-fg-muted font-mono truncate mt-1" title={agent.action}>
                       {agent.action}
                     </div>
-                    <div className="flex items-center justify-between text-[10px] font-mono text-fg-subtle mt-1">
+                    <div className="flex items-center justify-between text-[10px] font-mono text-fg-subtle mt-1 gap-2">
                       <span className="truncate">{agent.role}</span>
-                      {agent.seconds !== undefined && <span className="shrink-0 ml-1">{agent.seconds.toFixed(1)}s</span>}
+                      <span className="shrink-0">
+                        {agent.totalTokens > 0 ? `↑${fmtTok(agent.inputTokens)} ↓${fmtTok(agent.outputTokens)} · ` : ''}
+                        {agent.durationMs !== undefined
+                          ? fmtDuration(agent.durationMs)
+                          : agent.seconds !== undefined
+                          ? `${agent.seconds.toFixed(1)}s`
+                          : ''}
+                      </span>
                     </div>
                   </div>
                 );
@@ -219,9 +280,9 @@ export function AgentObservabilityPanel({
         </div>
       </div>
 
-      {/* Bottom Split: Live Backend Event Log + Tools / Job State */}
+      {/* Bottom Split: Live Backend Event Log + Step Breakdown / Tools / Job State */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-3 flex-1 min-h-[340px]">
-        <div className="xl:col-span-7 rounded-panel bg-surface border border-line-strong flex flex-col overflow-hidden min-h-[340px]">
+        <div className="xl:col-span-6 rounded-panel bg-surface border border-line-strong flex flex-col overflow-hidden min-h-[340px]">
           <div className="px-3.5 py-2.5 border-b border-line flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1">
               {(['ALL', 'PHASE_B', 'TOOL', 'VALIDATOR', 'ADK_JURY', 'TALLY', 'ROUTER', 'SYSTEM'] as const).map(ch => (
@@ -255,14 +316,25 @@ export function AgentObservabilityPanel({
                 key={log.id}
                 className="rounded-control bg-surface/80 border border-line px-2.5 py-2 space-y-1"
               >
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-fg-subtle">{fmtOffset(log.offsetMs)}</span>
-                  <span className={`px-1.5 py-0.2 rounded-control border text-[10px] font-bold ${CHANNEL_STYLE[log.channel]}`}>
-                    {log.channel}
-                  </span>
-                  <span className="text-fg-strong font-bold">{log.agent}</span>
-                  <span className="text-fg-subtle">·</span>
-                  <span className="text-info">{log.hook}</span>
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-fg-subtle">{fmtOffset(log.offsetMs)}</span>
+                    <span className={`px-1.5 py-0.2 rounded-control border text-[10px] font-bold ${CHANNEL_STYLE[log.channel]}`}>
+                      {log.channel}
+                    </span>
+                    <span className="text-fg-strong font-bold">{log.agent}</span>
+                    <span className="text-fg-subtle">·</span>
+                    <span className="text-info">{log.hook}</span>
+                  </div>
+                  {(log.durationMs !== undefined || (log.tokens && log.tokens.total_tokens > 0)) && (
+                    <span className="text-[10px] text-fg-muted">
+                      {log.model ? `${log.model} · ` : ''}
+                      {log.tokens && log.tokens.total_tokens > 0
+                        ? `↑${fmtTok(log.tokens.input_tokens)} ↓${fmtTok(log.tokens.output_tokens)} · `
+                        : ''}
+                      {log.durationMs !== undefined ? fmtDuration(log.durationMs) : ''}
+                    </span>
+                  )}
                 </div>
                 <div
                   className={`font-sans text-xs leading-relaxed ${
@@ -283,8 +355,18 @@ export function AgentObservabilityPanel({
           </div>
         </div>
 
-        <div className="xl:col-span-5 rounded-panel bg-surface border border-line-strong flex flex-col overflow-hidden min-h-[340px]">
-          <div className="px-3.5 py-2.5 border-b border-line flex items-center gap-2">
+        <div className="xl:col-span-6 rounded-panel bg-surface border border-line-strong flex flex-col overflow-hidden min-h-[340px]">
+          <div className="px-3.5 py-2.5 border-b border-line flex flex-wrap items-center gap-2">
+            <button
+              onClick={() => setRightTab('steps')}
+              className={`px-2.5 py-1 rounded-control text-xs font-mono border cursor-pointer ${
+                rightTab === 'steps'
+                  ? 'bg-selected text-info border-info/40 font-bold'
+                  : 'bg-raised text-fg-muted border-line hover:text-fg-soft'
+              }`}
+            >
+              Step Breakdown ({state.steps.length})
+            </button>
             <button
               onClick={() => setRightTab('tools')}
               className={`px-2.5 py-1 rounded-control text-xs font-mono border cursor-pointer ${
@@ -307,7 +389,71 @@ export function AgentObservabilityPanel({
             </button>
           </div>
 
-          {rightTab === 'tools' ? (
+          {rightTab === 'steps' ? (
+            <div className="flex-1 flex flex-col justify-between overflow-hidden max-h-[420px]">
+              <div className="flex-1 overflow-y-auto custom-scrollbar">
+                {state.steps.length === 0 ? (
+                  <div className="text-xs font-mono text-fg-subtle py-8 text-center">
+                    Waiting for completed pipeline steps…
+                  </div>
+                ) : (
+                  <table className="w-full text-left border-collapse font-mono text-[11px]">
+                    <thead className="sticky top-0 bg-raised border-b border-line text-[10px] uppercase text-fg-subtle">
+                      <tr>
+                        <th className="py-2 px-3">Step / Model</th>
+                        <th className="py-2 px-2 text-right">In</th>
+                        <th className="py-2 px-2 text-right">Out</th>
+                        <th className="py-2 px-2 text-right">Total</th>
+                        <th className="py-2 px-3 text-right">Time</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-line/60">
+                      {state.steps.map(s => {
+                        const pct = totalStepDurationMs > 0 ? Math.min(100, Math.round((s.durationMs / totalStepDurationMs) * 100)) : 0;
+                        return (
+                          <tr key={s.id} className="hover:bg-raised/50">
+                            <td className="py-2 px-3 max-w-[220px]">
+                              <div className="flex items-center gap-1.5">
+                                {statusGlyph(s.status)}
+                                <span className={`px-1 py-0.2 rounded-control border text-[9px] font-bold ${CHANNEL_STYLE[s.channel]}`}>
+                                  {s.kind}
+                                </span>
+                                <span className="text-fg-strong font-bold truncate" title={s.step}>{fmtStepTitle(s.step)}</span>
+                              </div>
+                              <div className="text-[10px] text-fg-subtle truncate mt-0.5 pl-3.5" title={s.model || s.agent}>
+                                {s.agent}{s.model ? ` · ${s.model}` : ''}
+                                {s.attempts && s.attempts > 1 ? ` · ${s.attempts} attempts` : ''}
+                              </div>
+                            </td>
+                            <td className="py-2 px-2 text-right text-info">{s.inputTokens ? fmtTok(s.inputTokens) : '—'}</td>
+                            <td className="py-2 px-2 text-right text-accent-fg">{s.outputTokens ? fmtTok(s.outputTokens) : '—'}</td>
+                            <td className="py-2 px-2 text-right text-fg-strong font-bold">{s.totalTokens ? fmtTok(s.totalTokens) : '0'}</td>
+                            <td className="py-2 px-3 text-right min-w-[78px]">
+                              <div className="text-fg-soft">{fmtDuration(s.durationMs)}</div>
+                              <div className="h-1 w-full bg-raised rounded-full overflow-hidden mt-1">
+                                <div className="h-full bg-info/70" style={{ width: `${pct}%` }} />
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+              {state.steps.length > 0 && (
+                <div className="px-3 py-2 border-t border-line bg-raised flex flex-wrap items-center justify-between gap-2 font-mono text-[11px]">
+                  <span className="text-fg-subtle">TOTALS ({state.steps.length} steps · {state.totals.llmCalls} LLM)</span>
+                  <div className="flex items-center gap-3">
+                    <span className="text-info">In {fmtTok(state.totals.inputTokens)}</span>
+                    <span className="text-accent-fg">Out {fmtTok(state.totals.outputTokens)}</span>
+                    <span className="text-fg-strong font-bold">{fmtTok(state.totals.totalTokens)} tok</span>
+                    <span className="text-fg-soft">{fmtDuration(totalStepDurationMs)}</span>
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : rightTab === 'tools' ? (
             <div className="flex-1 overflow-y-auto p-3 space-y-2 max-h-[420px] custom-scrollbar">
               {state.tools.length === 0 ? (
                 <div className="text-xs font-mono text-fg-subtle py-8 text-center">

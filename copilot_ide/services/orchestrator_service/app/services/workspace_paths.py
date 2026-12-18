@@ -10,6 +10,7 @@ from typing import List, Optional
 
 from ..config import IGNORED_DIRS, WORKSPACE_ROOT
 
+_REPO_ROOT = Path(__file__).resolve().parents[5]
 _HOST_MOUNT = Path("/mnt/c/Users")
 _COMMON_HOST_SUBDIRS = (
     "Projects", "projects", "Desktop", "Documents", "repos", "code", "src", "dev", "workspace", "work",
@@ -96,13 +97,19 @@ def _resolve_host_linux_path(cleaned: str) -> Optional[Path]:
 def _find_folder_by_name(name_clean: str) -> Optional[Path]:
     if not name_clean:
         return None
+    home = Path.home()
     candidates: List[Path] = [
         ACTIVE_WORKSPACE_ROOT / name_clean,
         WORKSPACE_ROOT / "test_codebases" / name_clean,
         WORKSPACE_ROOT / "targets" / name_clean,
         WORKSPACE_ROOT / name_clean,
+        _REPO_ROOT / "test_codebases" / name_clean,
+        _REPO_ROOT / name_clean,
+        home / name_clean,
         Path("/archon_repo") / name_clean,
     ]
+    for sub in _COMMON_HOST_SUBDIRS:
+        candidates.append(home / sub / name_clean)
     if _HOST_MOUNT.is_dir():
         candidates.append(_HOST_MOUNT / name_clean)
         for sub in _COMMON_HOST_SUBDIRS:
@@ -114,6 +121,9 @@ def _find_folder_by_name(name_clean: str) -> Optional[Path]:
     walk_roots = [WORKSPACE_ROOT]
     if _HOST_MOUNT.is_dir():
         walk_roots.append(_HOST_MOUNT)
+    home_projects = home / "Projects"
+    if home_projects.is_dir() and home_projects.resolve() != WORKSPACE_ROOT.resolve():
+        walk_roots.append(home_projects)
     for base in walk_roots:
         base_str = str(base)
         for root, dirs, _ in os.walk(base_str):
@@ -176,6 +186,13 @@ def normalize_workspace_path(p_str: str) -> Path:
             sub = cleaned[idx + 5:].lstrip("/")
             return (Path("/workspace") / sub).resolve() if sub else Path("/workspace").resolve()
 
+    if cleaned == "~" or cleaned.startswith("~/"):
+        if _HOST_MOUNT.is_dir():
+            host_resolved = _resolve_host_linux_path(cleaned)
+            if host_resolved is not None and host_resolved.exists():
+                return host_resolved.resolve()
+        return Path(cleaned).expanduser().resolve()
+
     if not Path(cleaned).exists():
         host_resolved = _resolve_host_linux_path(cleaned)
         if host_resolved is not None and host_resolved.exists():
@@ -186,7 +203,7 @@ def normalize_workspace_path(p_str: str) -> Path:
         cand = (ACTIVE_WORKSPACE_ROOT / cleaned).resolve()
         if cand.exists():
             return cand
-        fallback_roots: List[Path] = [WORKSPACE_ROOT, Path("/archon_repo"), WORKSPACE_ROOT.parent]
+        fallback_roots: List[Path] = [WORKSPACE_ROOT, _REPO_ROOT, Path("/archon_repo"), WORKSPACE_ROOT.parent]
         if _HOST_MOUNT.is_dir():
             fallback_roots.append(_HOST_MOUNT)
         for fallback_root in fallback_roots:
