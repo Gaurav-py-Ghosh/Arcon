@@ -21,6 +21,10 @@ File-by-file navigation index for Archon on branch `main`. Update this file when
 - [conformance/discord_bridge.py](file:///home/zelvis/Projects/Archon/conformance/discord_bridge.py) — Self-serve Discord OAuth2 bot invite builder, guild/channel discovery, `/ask`/`/audit`/`/change` slash registration, and outbound `DiscordGatewayBridge` (works on localhost without a tunnel).
 - [conformance/llm_gateway.py](file:///home/zelvis/Projects/Archon/conformance/llm_gateway.py) — Unified Cloud + Local (Ollama, LM Studio, OpenAI-compatible) model discovery, dual native-tool/XML `complete_agent_step()`, and streaming chat gateway.
 - [conformance/agent_harness.py](file:///home/zelvis/Projects/Archon/conformance/agent_harness.py) — Shared coding agent harness (`list_files`, `read_file`, `write_file`, `edit_file`, `search_symbols`, `run_command`, `check_architecture`), 3-tier `SEARCH/REPLACE` + XML parser, live AST conformance guard, and undo checkpoints.
+- [conformance/guardrails.py](file:///home/zelvis/Projects/Archon/conformance/guardrails.py) — Prompt-injection inspection/delimiter sanitization (`inspect_prompt`) and destructive shell-command guardrails (`check_shell_command`).
+- [conformance/mcp_tools.py](file:///home/zelvis/Projects/Archon/conformance/mcp_tools.py) — MCP tool schema definitions exposing Archon's 8 workspace, conformance, and guarded `apply_changes` tools.
+- [conformance/mcp_server.py](file:///home/zelvis/Projects/Archon/conformance/mcp_server.py) — MCP server (SSE + stdio transports, MCP v1/v2 compatible) with LangSmith tracing and shell/conformance guardrails.
+- [conformance/observability.py](file:///home/zelvis/Projects/Archon/conformance/observability.py) — LangSmith RunTree tracing wrapper with parent-child `contextvars` nesting and token/usage metadata.
 - [conformance/scaffolder.py](file:///home/zelvis/Projects/Archon/conformance/scaffolder.py) — Workspace initializer & polyglot scaffolder (`build_project_ruleset()`, `build_starter_files()`, `init_workspace()`, `init_workspace_async()`) for `.archon/ruleset.json` + Python/TS/Fullstack projects.
 - [conformance/visualize.py](file:///home/zelvis/Projects/Archon/conformance/visualize.py) — Interactive vis-network HTML audit report renderer.
 - [conformance/fixtures/](file:///home/zelvis/Projects/Archon/conformance/fixtures) — Canonical ruleset JSON contracts: `archon_architecture.json`, `clean_architecture.json`, `layered_architecture.json`, `mvc_architecture.json`.
@@ -53,6 +57,7 @@ File-by-file navigation index for Archon on branch `main`. Update this file when
 - [cli/ui_server.py](file:///home/zelvis/Projects/Archon/cli/ui_server.py) — Single-port native Web UI + Orchestrator + Conformance + ArcGen + `/pty` shell server (`archon ui`).
 - [cli/models_cmd.py](file:///home/zelvis/Projects/Archon/cli/models_cmd.py) — `archon models` CLI and TUI menu for cloud keys, local servers, active model, and roles.
 - [cli/discord_cmd.py](file:///home/zelvis/Projects/Archon/cli/discord_cmd.py) — `archon discord` CLI and `/discord` TUI setup menu for inviting a bot, picking a channel, syncing slash commands, and starting the Gateway bridge.
+- [cli/mcp_cmd.py](file:///home/zelvis/Projects/Archon/cli/mcp_cmd.py) — `archon mcp serve|tools` CLI for exposing Archon's tools over SSE or stdio.
 - [cli/approval_gate.py](file:///home/zelvis/Projects/Archon/cli/approval_gate.py) — Jenkins/CI human approval polling gate.
 - [cli/heal_ci.py](file:///home/zelvis/Projects/Archon/cli/heal_ci.py) — CI violation healing helper.
 - [cli/runner/server.py](file:///home/zelvis/Projects/Archon/cli/runner/server.py) — Local aiohttp WebSocket PTY & GitHub token bridge (`127.0.0.1:7337`).

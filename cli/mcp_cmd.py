@@ -25,10 +25,11 @@ def mcp_serve(transport: str, port: int, host: str, workspace: str):
         raise click.ClickException(f"Workspace directory does not exist: {ws}")
     
     set_workspace(ws)
-    click.secho(f"🔌 Archon MCP Server", fg="cyan", bold=True)
-    click.echo(f"   Workspace: {ws}")
-    click.echo(f"   Transport: {transport}")
-    
+    is_stdio = transport == "stdio"
+    click.secho(f"🔌 Archon MCP Server", fg="cyan", bold=True, err=is_stdio)
+    click.echo(f"   Workspace: {ws}", err=is_stdio)
+    click.echo(f"   Transport: {transport}", err=is_stdio)
+
     if transport == "sse":
         click.echo(f"   Endpoint:  http://{host}:{port}/mcp/sse")
         click.echo(f"   Messages:  http://{host}:{port}/mcp/messages")
@@ -42,20 +43,20 @@ def mcp_serve(transport: str, port: int, host: str, workspace: str):
         except KeyboardInterrupt:
             click.secho("\n👋 MCP server stopped.", fg="yellow")
     else:
-        click.echo("   Mode: stdio (for direct Claude Code integration)")
-        click.echo()
-        click.echo("Add to your Claude Code config:")
-        click.echo('  "mcpServers": {')
-        click.echo('    "archon": {')
-        click.echo('      "command": "archon",')
-        click.echo('      "args": ["mcp", "serve", "--transport", "stdio", "--workspace", "<path>"]')
-        click.echo('    }')
-        click.echo('  }')
-        click.echo()
+        click.echo("   Mode: stdio (for direct Claude Code integration)", err=True)
+        click.echo(err=True)
+        click.echo("Add to your Claude Code config:", err=True)
+        click.echo('  "mcpServers": {', err=True)
+        click.echo('    "archon": {', err=True)
+        click.echo('      "command": "archon",', err=True)
+        click.echo('      "args": ["mcp", "serve", "--transport", "stdio", "--workspace", "<path>"]', err=True)
+        click.echo('    }', err=True)
+        click.echo('  }', err=True)
+        click.echo(err=True)
         try:
             asyncio.run(run_stdio_server())
         except KeyboardInterrupt:
-            click.secho("\n👋 MCP server stopped.", fg="yellow")
+            click.secho("\n👋 MCP server stopped.", fg="yellow", err=True)
 
 
 @mcp_group.command("tools")

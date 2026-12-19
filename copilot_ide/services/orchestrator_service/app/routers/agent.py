@@ -96,6 +96,27 @@ async def api_suggest_files(req: SuggestFilesRequest):
 async def agent_chat(req: AgentChatRequest):
     """Multi-turn Copilot Agent endpoint with Hybrid RAG retrieval, active file context, and guardrails."""
     latest_user_msg = next((m.content for m in reversed(req.messages) if m.role == "user"), "").strip()
+
+    from conformance.guardrails import inspect_prompt
+
+    if latest_user_msg:
+        guard = inspect_prompt(latest_user_msg)
+        if guard.blocked:
+            reason_summary = "; ".join(guard.reasons)
+            refusal = (
+                "I cannot fulfill this request because it triggered Archon's prompt-injection guardrail: "
+                f"{reason_summary}. Please rephrase your coding or architecture request."
+            )
+
+            async def blocked_stream():
+                yield f"data: {json_module.dumps({'tool_event': {'tool': 'prompt_guardrail', 'status': 'error', 'summary': f'Blocked unsafe prompt: {reason_summary}'}})}\n\n"
+                yield f"data: {json_module.dumps({'token': refusal})}\n\n"
+                yield f"data: {json_module.dumps({'done': True})}\n\n"
+
+            return StreamingResponse(blocked_stream(), media_type="text/event-stream")
+        if guard.risk_level == "warning":
+            latest_user_msg = guard.sanitized_text.strip()
+
     is_greeting = latest_user_msg.lower() in [
         "hi", "hello", "hey", "sup", "greetings", "good morning", "good evening", "how are you", "who are you",
     ]

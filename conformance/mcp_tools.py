@@ -111,6 +111,18 @@ MCP_TOOLS: List[Dict[str, Any]] = [
             },
         },
     },
+    {
+        "name": "apply_changes",
+        "description": "Flush staged overlay edits to disk with an AST conformance gate and undo checkpoint.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "blueprint": {"type": "string", "description": "Blueprint name for conformance gating (default: clean)"},
+                "force": {"type": "boolean", "description": "Apply even if new violations or cycles are detected"},
+                "summary": {"type": "string", "description": "Short summary for the undo checkpoint"},
+            },
+        },
+    },
 ]
 
 

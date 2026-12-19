@@ -7,7 +7,7 @@
     {
       "name": "Presentation",
       "description": "Delivery entrypoints: CLI automation commands (cli.*) and Studio HTTP API router (conformance.studio.api). Translates user or CI input into application workflows.",
-      "match_patterns": ["cli", "cli.main", "cli.tui", "cli.heal_ci", "cli.approval_gate", "cli.ui_server", "cli.models_cmd", "cli.discord_cmd", "*studio.api*"]
+      "match_patterns": ["cli", "cli.main", "cli.tui", "cli.heal_ci", "cli.approval_gate", "cli.ui_server", "cli.models_cmd", "cli.discord_cmd", "cli.mcp_cmd", "*mcp_server*", "*mcp_tools*", "*studio.api*"]
     },
     {
       "name": "Application",
@@ -17,7 +17,7 @@
     {
       "name": "Domain",
       "description": "Core deterministic logic, data models, and analysis engines: AST static dependency parser (extraction.py), NetworkX reality graph (graph.py), deterministic rule verification engine (checker.py), and Pydantic ruleset contracts (conformance.schemas).",
-      "match_patterns": ["conformance", "*checker*", "*extraction*", "*graph*", "*schemas*"]
+      "match_patterns": ["conformance", "*checker*", "*extraction*", "*graph*", "*schemas*", "conformance.guardrails"]
     },
     {
       "name": "Infrastructure",
@@ -27,7 +27,7 @@
     {
       "name": "Observability",
       "description": "System monitoring, telemetry, and metrics export: Prometheus metrics exporter (monitoring latency, health scores, LLM token costs), health checks, and Docker containerization hooks.",
-      "match_patterns": ["*telemetry*", "*monitoring*", "*metrics*"]
+      "match_patterns": ["*telemetry*", "*monitoring*", "*metrics*", "*observability*"]
     }
   ],
   "rules": [
@@ -85,6 +85,27 @@
       "target_layer": "Application",
       "type": "allow",
       "reason": "Observability tracks workflow duration, iteration counts, and LLM token usage across agents.",
+      "severity": "minor"
+    },
+    {
+      "source_layer": "Presentation",
+      "target_layer": "Observability",
+      "type": "allow",
+      "reason": "CLI, Studio API, and MCP servers emit telemetry spans and trace metadata via the Observability layer.",
+      "severity": "minor"
+    },
+    {
+      "source_layer": "Application",
+      "target_layer": "Observability",
+      "type": "allow",
+      "reason": "Agent harnesses and healing workflows emit nested LangSmith spans for turns, tools, and conformance checks.",
+      "severity": "minor"
+    },
+    {
+      "source_layer": "Infrastructure",
+      "target_layer": "Observability",
+      "type": "allow",
+      "reason": "LLM gateways record per-call token usage, model routing, and latency spans via Observability.",
       "severity": "minor"
     }
   ]

@@ -8,6 +8,15 @@ Archon generates software architectures from requirements, deterministically aud
 
 ---
 
+## Live Deployment (Azure Container Apps)
+
+- **Web Studio (UI):** https://archon-ui.gentlemushroom-d7227a19.uaenorth.azurecontainerapps.io
+  - Quick routes: [`/conformance`](https://archon-ui.gentlemushroom-d7227a19.uaenorth.azurecontainerapps.io/conformance) · [`/ide`](https://archon-ui.gentlemushroom-d7227a19.uaenorth.azurecontainerapps.io/ide) · [`/architect`](https://archon-ui.gentlemushroom-d7227a19.uaenorth.azurecontainerapps.io/architect)
+- **Orchestrator API Health:** https://archon-api.gentlemushroom-d7227a19.uaenorth.azurecontainerapps.io/health
+- **ArcGen Service Health:** https://archon-arcgen.gentlemushroom-d7227a19.uaenorth.azurecontainerapps.io/health
+
+---
+
 ## Choose How to Run Archon
 
 | Mode | Best For | Requirements | Starts At |
@@ -180,6 +189,19 @@ archon heal test_codebases/ecommerce_platform -b clean -o archon_heal_out
 archon apply-heal archon_heal_out/heal_report.json --verify
 ```
 
+### MCP Server (Claude Code / Cursor / External Agents)
+
+```bash
+# Inspect exposed MCP tools
+archon mcp tools
+
+# Start SSE MCP server (exposes 8 tools incl. check_architecture & gated apply_changes)
+archon mcp serve --workspace test_codebases/ecommerce_platform --port 8421
+
+# Or run over stdio (clean stderr banners for MCP JSON-RPC frames)
+archon mcp serve --transport stdio --workspace test_codebases/ecommerce_platform
+```
+
 Full CLI reference: [docs/cli_commands.md](docs/cli_commands.md).
 
 ---
@@ -277,6 +299,7 @@ Archon/
 | **Self-Healing Orchestration** | LangGraph sandbox loop (`conformance/healing/agent.py`) + Human-in-the-Loop `SEARCH`/`REPLACE` diff approval (`EditorPane.tsx`, `ConformancePanel.tsx`) | Single-shot unguarded LLM file rewrite | Sandboxed re-checking catches regressions before touching the real tree, and explicit Accept/Reject diff gates prevent unreviewed writes; slightly slower than blind auto-apply. |
 | **Architecture Evaluation** | Deterministic ATAM pattern scoring (`phase_b`) + blind multi-model Bias Jury (`arcgen_service/app/jury/`) | Single-model self-critique | Isolating jurors with `include_contents="none"` and blind judging avoids self-confirmation bias, trading extra API latency/tokens (toggleable via **Bias jury** switch). |
 | **Tool Exposure & Tracing** | MCP Server (`archon mcp serve`, `conformance/mcp_server.py`) + LangSmith RunTree/usage spans (`conformance/observability.py`, `arcgen_service/app/observability.py`) | Custom closed REST calls + plain print logs | External clients (Claude Code, Cursor) can inspect/heal repositories via standard MCP tools, and every step/LLM call/token/latency is observable in both UI and LangSmith. |
+| **Input & Command Guardrails** | Deterministic prompt-injection & delimiter sanitization + shell-command blocklist (`conformance/guardrails.py`) + AST anti-gaming checks (`conformance/healing/guardrails.py`) | Relying solely on system prompt instructions | Blocks instruction overrides, secret exfiltration, and destructive shell commands before LLM/tool execution; regex-based screening is fast and deterministic, though novel obfuscated attacks still need HITL review. |
 
 ---
 

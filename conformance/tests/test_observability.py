@@ -229,3 +229,96 @@ def test_session_persistence_falls_back_on_permission_error(monkeypatch, tmp_pat
     loaded = conf_session.load_latest_session()
     assert loaded is not None
     assert loaded["sessionId"] == sid
+
+
+def test_run_agent_turn_nests_children_under_agent_turn(monkeypatch, tmp_path):
+    from conformance.agent_harness import run_agent_turn
+
+    (tmp_path / "sample.py").write_text("x = 1\n", encoding="utf-8")
+    runs = []
+
+    class FakeRunTree:
+        def __init__(self, name="", run_type="chain", id=None, inputs=None, **kwargs):
+            self.name = name
+            self.run_type = run_type
+            self.id = id or f"rt-{len(runs)}"
+            self.inputs = inputs
+            self.extra = kwargs.get("extra") or {}
+            self.outputs = None
+            self.usage_metadata = None
+            self.parent_name = kwargs.get("parent_name")
+            self.patched = False
+            runs.append(self)
+
+        def create_child(self, name="", run_type="chain", **kwargs):
+            return FakeRunTree(
+                name=name,
+                run_type=run_type,
+                parent_name=self.name,
+                **kwargs,
+            )
+
+        def post(self):
+            pass
+
+        def set(self, **kwargs):
+            if "usage_metadata" in kwargs:
+                self.usage_metadata = kwargs["usage_metadata"]
+
+        def end(self, outputs=None, **kwargs):
+            self.outputs = outputs
+
+        def patch(self):
+            self.patched = True
+
+        def get_url(self):
+            return f"https://smith.langchain.com/r/{self.id}"
+
+    monkeypatch.setattr(obs, "_ENV_BOOTSTRAPPED", True)
+    monkeypatch.setenv("LANGSMITH_API_KEY", "lsv2_test_key")
+    monkeypatch.setenv("LANGSMITH_TRACING_V2", "true")
+    monkeypatch.setattr(obs, "_LANGSMITH_CLIENT", MagicMock())
+    monkeypatch.setattr(obs, "_TRACING_ENABLED", True)
+    monkeypatch.setitem(sys.modules, "langsmith.run_trees", SimpleNamespace(RunTree=FakeRunTree))
+    monkeypatch.setitem(sys.modules, "langsmith", SimpleNamespace(Client=lambda api_key=None: MagicMock()))
+
+    calls = 0
+
+    async def fake_step_runner(**_kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return {
+                "content": "",
+                "tool_calls": [{"id": "tc-1", "name": "list_files", "arguments": {}}],
+                "used_native_tools": True,
+                "provider": "groq",
+                "model": "openai/gpt-oss-120b",
+                "usage": {"prompt_tokens": 50, "completion_tokens": 20, "total_tokens": 70},
+            }
+        return {
+            "content": "Done listing files.",
+            "tool_calls": [],
+            "used_native_tools": True,
+            "provider": "groq",
+            "model": "openai/gpt-oss-120b",
+            "usage": {"prompt_tokens": 60, "completion_tokens": 15, "total_tokens": 75},
+        }
+
+    result = asyncio.run(
+        run_agent_turn(
+            workspace=tmp_path,
+            messages=[{"role": "user", "content": "List the files in this workspace"}],
+            model_spec="groq:openai/gpt-oss-120b",
+            step_runner=fake_step_runner,
+        )
+    )
+
+    assert result.reply == "Done listing files."
+    turn_run = next(r for r in runs if r.name == "agent.turn")
+    tool_run = next(r for r in runs if r.name == "agent.tool.list_files")
+    assert turn_run.parent_name is None
+    assert tool_run.parent_name == "agent.turn"
+    assert turn_run.patched is True
+    assert turn_run.outputs["step_count"] == 2
+    assert turn_run.outputs["token_usage"]["total_tokens"] == 145

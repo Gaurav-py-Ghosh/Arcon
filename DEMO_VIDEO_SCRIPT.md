@@ -1,140 +1,90 @@
-# Archon Nebula9 Demo Video Script (2-5 minutes)
+# Archon — Nebula9 Demo Video Script & Flow (Target: ~4:00)
 
-## Overview
-- **Target Length**: 3-4 minutes
-- **Format**: Face cam + screen recording
-- **Style**: Conversational, technical but accessible
+## Pre-Recording Setup
+1. **Face Cam Overlay**: Bottom-right corner, visible throughout the entire video (mandatory).
+2. **Browser Tab 1 (Live Deployed URL)**: [Conformance Studio](https://archon-ui.gentlemushroom-d7227a19.uaenorth.azurecontainerapps.io/conformance) (and [IDE](https://archon-ui.gentlemushroom-d7227a19.uaenorth.azurecontainerapps.io/ide) ready via top nav).
+3. **Browser Tab 2 (LangSmith)**: `archon-nebula9` LangSmith project open to Traces view.
+4. **VS Code / Editor**: `conformance/agent_harness.py` (`run_agent_turn`) and `conformance/mcp_server.py`.
+5. **Terminal (14pt+ font)**: Clean working directory ready for `archon self-check` and `archon mcp tools`.
 
 ---
 
-## Segment 1: Hook (0:00 - 0:15)
-**Visual**: Face cam, terminal in background
+## Segment 1: Hook & Problem Statement (0:00 – 0:30)
+**Visual**: Face cam + Live Deployed Web Studio (`/conformance` with `test_codebases/ecommerce_platform` vs Clean Architecture).
+**Action**: Click **Run Audit** so the dependency graph renders and flags the **4 violations**.
 **Script**:
-> "Hey! I'm [Name], and I built **Archon** — an AI agent that modernizes legacy codebases by enforcing architectural boundaries. Give it a messy repo, and it outputs verified, conforming code with a full audit trail. Let me show you."
+> "Hi Nebula9 team, I'm Gaurav. I built **Archon** — an agentic architecture governance and self-healing platform.
+>
+> Most AI coding tools generate code fast, but they silently introduce architectural drift — like a presentation controller directly querying a database and bypassing the application layer. Archon solves that end-to-end: it extracts the real dependency graph via static AST analysis, audits it against a portable JSON contract, and uses a guarded multi-step agent to refactor and verify fixes before anything hits disk.
+>
+> Right here on my live Azure deployment, auditing our demo e-commerce repo against Clean Architecture immediately flags **4 layer-boundary violations** and pinpoints the exact offending imports."
 
 ---
 
-## Segment 2: The Problem (0:15 - 0:45)
-**Visual**: Split screen — face cam + VS Code / Conformance Studio
+## Segment 2: Live Agent Demo — Tools, Streaming, HITL & Guardrails (0:30 – 1:45)
+**Visual**: Switch to `/ide` on your live deployment (same repo open).
 **Actions**:
-1. Open `archon ui` → Conformance Studio
-2. Load `test_codebases/ecommerce_platform`
-3. Run audit against Clean Architecture blueprint
-4. Show violations: "Presentation → Infrastructure" bypassing Application layer
+1. Point out permission mode is set to **`Ask`** (Human-in-the-Loop).
+2. Send: `Audit this workspace against Clean Architecture and fix the layer violation in the presentation layer using dependency inversion.`
+3. While streaming, point out `Agent steps (N)`, the red **Stop** button, and live conformance self-repair.
+4. When complete, show the multi-file diff preview, click **`✓ Accept All`** (and mention **`Reject`** / **`↩ Undo Turn`**), and watch the bottom status bar re-audit automatically.
 
 **Script**:
-> "Here's a typical e-commerce codebase. It *looks* clean — Domain, Application, Infrastructure, Presentation layers. But watch what happens when we audit it against Clean Architecture rules..."
-> 
-> *[Run audit]*
-> 
-> "Boom. **3 violations**. The presentation layer is directly querying the database — bypassing use cases entirely. This is exactly the kind of architectural drift that makes systems unmaintainable."
+> "Now let's fix this with Archon's coding agent in the IDE. Notice the permission mode is set to **Ask** — human-in-the-loop by default.
+>
+> As I send the task, the agent plans its steps and decides which tools to call — listing files, reading source code, running `check_architecture`, and staging `SEARCH/REPLACE` diffs in an in-memory overlay. You can watch every tool step live in the panel, and stop or retry generation at any point.
+>
+> Before proposing the patch, Archon runs a deterministic AST conformance check on the staged overlay. And because this is a consequential file write, it pauses for explicit approval — I can review the diff, click **Accept All**, or **Reject / Undo** the whole turn. Once accepted, the background conformance guard re-audits automatically."
 
 ---
 
-## Segment 3: Architecture Overview (0:45 - 1:30)
-**Visual**: Architecture diagram (can draw on screen or show prepared slide)
-**Key Points**:
-- **AST Extraction** → NetworkX DiGraph (deterministic, no LLM guesses)
-- **Layer Classification** → Glob patterns + LLM fallback (Groq/OmniKey/Ollama)
-- **Ruleset Contract** → JSON (portable, versioned, `.archon/ruleset.json`)
-- **Conformance Checker** → Deterministic violation detection + XAI explanations
-- **Self-Healing Agent** → LangGraph sandbox with guardrails
-- **MCP Server** → Exposes tools to any client (Claude Code, Cursor, etc.)
-- **LangSmith Observability** → Full tracing of every LLM call, tool use, conformance check
-
-**Script**:
-> "Archon isn't a wrapper — it's a **platform**. The dependency graph comes from static AST analysis, not LLM hallucinations. Rules live in portable JSON contracts. The agent uses LangGraph with sandboxed execution and conformance gates at every step. And now it exposes everything via MCP so you can drive it from Claude Code, Cursor, or your own tools."
-
----
-
-## Segment 4: Live Demo — Agent Fixes Violations (1:30 - 3:00)
-**Visual**: Face cam + terminal (split) + Conformance Studio browser tab
+## Segment 3: MCP Server + LangSmith Observability (1:45 – 2:35)
+**Visual**: Terminal + LangSmith Traces tab.
 **Actions**:
-1. **Terminal**: `archon mcp serve --workspace test_codebases/ecommerce_platform`
-2. **Claude Code** (or show MCP connection): "Fix all architectural violations in this codebase"
-3. **Watch live**:
-   - Agent reads files (`list_files`, `read_file`)
-   - Runs conformance check (`check_architecture`)
-   - Plans edits (`edit_file` with SEARCH/REPLACE)
-   - Re-runs conformance → **100% score, 0 violations**
-4. **Show Conformance Studio**: Green health score, violation drawer empty
-5. **Show LangSmith trace** (browser): Expand one trace → show LLM call → tool calls → conformance check
+1. Run `archon self-check` → `100.0% [PASS], 0 violations`.
+2. Run `archon mcp tools` (or start `archon mcp serve --workspace test_codebases/ecommerce_platform --port 8421`) showing the 8 MCP tools including `check_architecture` and conformance-gated `apply_changes`.
+3. Open the latest `agent.turn` trace in LangSmith (or click **`LangSmith ↗`** in the chat footer) and expand nested `llm.call.*`, `agent.tool.*`, and `conformance.check` spans.
 
 **Script**:
-> "Now the magic. I'll start the MCP server and ask the agent to fix everything."
-> 
-> *[Run agent via MCP]*
-> 
-> "Watch — it reads the violating files, understands the architecture rules, makes surgical edits using SEARCH/REPLACE blocks, and **verifies its own work** with a conformance re-check. No human in the loop needed for this."
-> 
-> *[Wait for completion]*
-> 
-> "And there it is — **100% health score, zero violations**. The presentation layer now calls the Application use case, which uses the Domain entities, and Infrastructure implements the repository interface. Clean Architecture enforced automatically."
+> "Two backend pieces make this production-ready.
+>
+> First, **MCP**: Archon exposes its entire toolset — including `check_architecture` and guarded `apply_changes` — over both SSE and stdio via `archon mcp serve`, so external clients like Claude Code or Cursor can reuse our exact conformance engine without custom glue. And running `archon self-check` shows Archon enforces a 100% clean architecture on its own repo too.
+>
+> Second, **Observability**: every turn streams token usage and latency to the UI footer and sends a nested RunTree to **LangSmith**. Expanding this trace shows the parent `agent.turn`, every child LLM call with token counts, every tool call, and the deterministic `conformance.check` result."
 
 ---
 
-## Segment 5: Code Walkthrough — The Conformance Guard (3:00 - 3:45)
-**Visual**: Face cam + VS Code (open `conformance/agent_harness.py`)
-**Focus**: Lines 1055-1080 — the self-repair loop
+## Segment 4: Code Walkthrough — One Interesting Piece (2:35 – 3:25)
+**Visual**: VS Code open to `conformance/agent_harness.py` (`run_agent_turn`).
+**Focus**:
+1. `inspect_prompt()` prompt-injection guardrail + `max_steps=8` + `HarnessOverlay`.
+2. Live AST conformance self-repair gate (`check_architecture_on_overlay` vs baseline).
+3. Brief mention of anti-gaming AST guardrails in `conformance/healing/guardrails.py`.
 
 **Script**:
-> "The secret sauce is this **conformance guard** in the agent loop. After every edit that touches source files, it re-runs the AST conformance check. If new violations appear, it feeds the remediation advice back to the LLM and forces a retry. This is deterministic — the graph, the rules, the check — all code, no prompt engineering."
+> "For the code walkthrough, here's the core loop in `conformance/agent_harness.py`.
+>
+> First, before hitting any LLM, user input passes through a prompt-injection guardrail, and all file writes go into a copy-on-write `HarnessOverlay` inside a bounded `max_steps` loop — nothing touches disk prematurely.
+>
+> The part I'm most proud of is this **conformance guard**: whenever the agent stages edits to source files, we run `check_architecture_on_overlay` — pure static AST analysis plus Tarjan cycle detection — and compare against the baseline. If the agent accidentally introduced a new layer violation or cycle, we don't trust the LLM's opinion — we inject the exact deterministic violation back into the loop and force a self-repair pass. And in our LangGraph healing workflow, we also run anti-gaming AST guardrails so the model can't cheat by deleting tests or stripping code."
 
 ---
 
-## Segment 6: Technical Decision — Why AST + MCP + LangGraph? (3:45 - 4:15)
-**Visual**: Face cam (close up)
+## Segment 5: Key Technical Decision & Trade-off (3:25 – 4:00)
+**Visual**: Face cam + optional glance at `README.md` Section 8 trade-offs table.
 **Script**:
-> "Three decisions define this architecture:
-> 
-> 1. **AST over LLM for graphs** — Dependency graphs must be 100% accurate. LLMs hallucinate imports; `ast.parse` doesn't.
-> 
-> 2. **MCP for tool exposure** — The agent's tools (read, write, search, check_architecture) are now standard MCP tools. Any client — Claude Code, Cursor, a custom UI — can drive Archon without custom integration.
-> 
-> 3. **LangGraph for orchestration** — The healing flow (Architect → Specialist → Verifier) needs state, retries, human-in-the-loop gates. LangGraph gives us that with streaming, checkpointing, and observability built in."
-
----
-
-## Segment 7: Close (4:15 - 4:30)
-**Visual**: Face cam + GitHub repo URL on screen
-**Script**:
-> "Archon is open source. The repo has the CLI, Web Studio, MCP server, and full LangSmith integration. Try it: `archon check your-repo` or connect via MCP. Thanks for watching — and if you're building agentic systems, remember: **ground truth comes from code, not prompts**."
-
----
-
-## Recording Checklist
-- [ ] Face cam visible throughout
-- [ ] Screen recording at 1080p+
-- [ ] Terminal font size readable (14pt+)
-- [ ] Browser tabs pre-loaded (Conformance Studio, LangSmith)
-- [ ] Demo repo clean (no uncommitted changes)
-- [ ] MCP server tested beforehand
-- [ ] Backup recording (phone) just in case
-- [ ] Audio: test mic, reduce background noise
+> "If I highlight one technical decision, it's **separating deterministic ground truth from LLM reasoning**: dependency graphs and conformance checks are 100% static AST + NetworkX + Pydantic ruleset contracts, never LLM-inferred.
+>
+> The alternative was letting an LLM inspect files and judge architectural compliance directly. That's faster to prototype, but LLMs hallucinate imports, miss transitive cycles, and give inconsistent scores between runs. Using static AST analysis trades away dynamic `importlib` runtime tracing, which we document as a limitation — but in exchange, every violation is reproducible, verifiable in milliseconds, and safe to use as a hard gate inside an autonomous agent loop.
+>
+> All code, tests, `.env.example`, and setup docs are in the public GitHub repo, and the live app is linked in the README. Thanks for watching — I'd love to walk through any part of this in the technical discussion!"
 
 ---
 
 ## Key Commands for Demo
 ```bash
-# Start MCP server (terminal 1)
-archon mcp serve --workspace test_codebases/ecommerce_platform --port 8421
-
-# In another terminal - connect via Claude Code
-claude mcp add archon http://127.0.0.1:8421/mcp/sse
-
-# Or run audit directly
+archon self-check
 archon check test_codebases/ecommerce_platform -b clean -o audit.html
-
-# Launch Web Studio
-archon ui
+archon mcp tools
+archon mcp serve --workspace test_codebases/ecommerce_platform --port 8421
 ```
-
----
-
-## LangSmith Trace Talking Points
-When showing the trace, highlight:
-- **`agent.turn`** span: model, step count, permission mode
-- **`agent.tool_call`** spans: tool name, args summary, duration, success
-- **`llm.call`** spans: provider, model, prompt/completion tokens, latency
-- **`conformance.check`** span: blueprint, score, violations, cycles
-- **Error handling**: Show a failed tool call and retry
