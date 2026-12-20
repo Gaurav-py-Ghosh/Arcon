@@ -341,7 +341,7 @@ def _build_failover_candidates(
 
     if prov == "groq":
         primary_model = str(primary.get("model") or "")
-        for alt_model in ("llama-3.3-70b-versatile", "openai/gpt-oss-20b", "llama-3.1-8b-instant"):
+        for alt_model in ("llama-3.3-70b-versatile", "llama-3.1-8b-instant"):
             if alt_model != primary_model:
                 candidates.append({
                     **primary,
@@ -364,12 +364,24 @@ def _build_failover_candidates(
                 "api_key": omnikey_key,
                 "requires_key": True,
             })
+        if primary_model != "openai/gpt-oss-20b":
+            candidates.append({
+                **primary,
+                "spec": "groq:openai/gpt-oss-20b",
+                "model": "openai/gpt-oss-20b",
+            })
     elif prov == "omnikey":
+        if str(primary.get("model") or "") != "auto":
+            candidates.append({
+                **primary,
+                "spec": "omnikey:auto",
+                "model": "auto",
+            })
         groq_key, _ = sec.get_key("groq")
         if not groq_key:
             groq_key = (os.getenv("GROQ_API_KEY") or os.getenv("GROQ_API_KEY_2") or "").strip()
         if groq_key:
-            for alt_model in ("llama-3.3-70b-versatile", "openai/gpt-oss-20b"):
+            for alt_model in ("llama-3.1-8b-instant", "llama-3.3-70b-versatile", "openai/gpt-oss-20b"):
                 candidates.append({
                     "spec": f"groq:{alt_model}",
                     "provider": "groq",

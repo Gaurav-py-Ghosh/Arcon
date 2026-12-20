@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json as json_module
+import re
 from typing import List, Optional
 
 import httpx
@@ -161,7 +162,23 @@ async def agent_chat(req: AgentChatRequest):
                 valid_chunks.append(c)
 
         if valid_chunks:
+            active_ext = ""
+            if req.active_file_path and "." in req.active_file_path:
+                active_ext = "." + req.active_file_path.rsplit(".", 1)[-1].lower()
+            is_code_file = bool(active_ext and active_ext not in {".yaml", ".yml", ".json", ".md"})
+            asks_api_spec = bool(
+                re.search(
+                    r"\b(api|endpoint|openapi|swagger|route|rest|http|webhook|spec|schema|curl|status code)\b",
+                    latest_user_msg,
+                    re.IGNORECASE,
+                )
+            )
+            if is_code_file and not asks_api_spec:
+                valid_chunks = [c for c in valid_chunks if c.get("chunk_type") == "code_symbol"]
+
+        if valid_chunks:
             context_chunks = []
+            rag_chars = 0
             for rank, c in enumerate(valid_chunks, 1):
                 raw_txt = c["text"]
                 chunk_type = c.get("chunk_type", "api_spec")
@@ -176,7 +193,11 @@ async def agent_chat(req: AgentChatRequest):
                     title = c.get("api_title") or "API Specification"
                     citation_header = f"[Spec Citation #{rank}: {file_name}]"
 
-                context_chunks.append(f"{citation_header}\n{raw_txt}")
+                clipped = (raw_txt[:600] + "\n...[truncated]") if len(raw_txt) > 600 else raw_txt
+                entry = f"{citation_header}\n{clipped}"
+                if rag_chars + len(entry) <= 1600:
+                    context_chunks.append(entry)
+                    rag_chars += len(entry)
                 rag_sources_list.append({
                     "title": title,
                     "file": file_name,
