@@ -11,7 +11,7 @@ test('command ids are unique and dotted', () => {
 });
 
 test('the roadmap starter set is present', () => {
-  for (const id of ['studio.ask', 'studio.ide', 'studio.evaluation', 'studio.architect', 'studio.conformance',
+  for (const id of ['studio.ide', 'studio.evaluation', 'studio.architect', 'studio.conformance',
     'workspace.openFolder', 'conformance.run', 'architect.generate', 'terminal.toggle', 'chat.new', 'model.select']) {
     assert.ok(commandById(id), id);
   }

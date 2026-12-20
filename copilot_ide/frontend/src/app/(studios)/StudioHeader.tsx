@@ -22,7 +22,6 @@ const CORE_STUDIOS = [
 ];
 
 const EVAL_STUDIOS = [
-  { href: '/ask', label: 'Ask' },
   { href: '/evaluation', label: 'Evaluation' },
 ];
 
@@ -101,7 +100,6 @@ export function StudioHeader() {
   const showEvalStudios =
     evalPref ||
     evalParam ||
-    pathname.startsWith('/ask') ||
     pathname.startsWith('/evaluation') ||
     (runner.status === 'online' && Boolean(runner.info.eval_mode));
 
@@ -157,7 +155,7 @@ export function StudioHeader() {
               }
             }}
             aria-pressed={showEvalStudios}
-            title={showEvalStudios ? 'Hide Evaluation & Ask tabs' : 'Show Evaluation & Ask tabs'}
+            title={showEvalStudios ? 'Hide Evaluation tab' : 'Show Evaluation tab'}
             className={`flex items-center gap-1.5 px-1.5 py-1 text-xs transition-colors cursor-pointer ${
               showEvalStudios ? 'text-fg-strong font-medium' : 'text-fg-muted hover:text-fg'
             }`}

@@ -121,7 +121,7 @@ File-by-file navigation index for Archon on branch `main`. Update this file when
 - `architect/` — Architecture design studio (`page.tsx`).
 - `conformance/` — Conformance audit & graph studio (`page.tsx`).
 - `discord/` — Dedicated self-serve Discord Bot & Channel Integration portal (`page.tsx`, `DiscordPortal.tsx`).
-- `ask/`, `evaluation/` — Evaluation/RAG studios (surfaced when `?eval=1` or eval mode is enabled).
+- `evaluation/` — Evaluation studio (surfaced when `?eval=1` or eval mode is enabled).
 
 ### `copilot_ide/frontend/src/app/components/` — Organized UI Modules
 - `architect/` — `ArcGenStudio.tsx`, `ArcGenLlmSettings.tsx`, `AgentObservabilityPanel.tsx`, `ArchitectureDiagramViewer.tsx`, `ArchitectureGraph.tsx`, `AtamTradeoffMatrixView.tsx`, `JuryPanel.tsx`, `LlmSetupModal.tsx`, `QualitativeAnalysisView.tsx`.

@@ -27,8 +27,7 @@ function resolveServiceBase(configured: string | undefined, defaultPort: number)
       if (defaultPort === 8003) {
         const wantEval =
           window.location.search.includes('eval=1') ||
-          window.location.pathname.startsWith('/evaluation') ||
-          window.location.pathname.startsWith('/ask');
+          window.location.pathname.startsWith('/evaluation');
         return wantEval ? `http://127.0.0.1:${defaultPort}` : '';
       }
       return `http://127.0.0.1:${defaultPort}`;

@@ -60,10 +60,6 @@ export function resolveSlashInput(raw: string): SlashAction | null {
     return { kind: 'navigate', href: '/evaluation?eval=1' };
   }
 
-  if (cmd === '/ask') {
-    return { kind: 'navigate', href: '/ask?eval=1' };
-  }
-
   if (cmd === '/home') {
     return { kind: 'navigate', href: '/' };
   }

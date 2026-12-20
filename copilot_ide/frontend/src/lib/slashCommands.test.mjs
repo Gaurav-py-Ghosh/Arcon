@@ -51,10 +51,9 @@ test('/edit and aliases navigate to /ide with optional file param', () => {
   });
 });
 
-test('/discord, /eval, /ask, /home resolve to expected routes', () => {
+test('/discord, /eval, /home resolve to expected routes', () => {
   assert.deepEqual(resolveSlashInput('/discord'), { kind: 'navigate', href: '/discord' });
   assert.deepEqual(resolveSlashInput('/eval'), { kind: 'navigate', href: '/evaluation?eval=1' });
-  assert.deepEqual(resolveSlashInput('/ask'), { kind: 'navigate', href: '/ask?eval=1' });
   assert.deepEqual(resolveSlashInput('/home'), { kind: 'navigate', href: '/' });
 });
 

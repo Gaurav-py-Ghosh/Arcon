@@ -6,7 +6,7 @@
  * Keep ids stable once shipped. Studios attach the code that runs each one.
  */
 
-export type StudioRoute = '/' | '/ask' | '/ide' | '/evaluation' | '/architect' | '/conformance' | '/discord';
+export type StudioRoute = '/' | '/ide' | '/evaluation' | '/architect' | '/conformance' | '/discord';
 
 export interface CommandArg {
   name: string;
@@ -17,7 +17,7 @@ export interface CommandArg {
 export interface CommandSpec {
   id: string;
   title: string;
-  group: 'Go to' | 'Workspace' | 'Editor' | 'Agent' | 'Ask' | 'Architect' | 'Conformance' | 'Settings';
+  group: 'Go to' | 'Workspace' | 'Editor' | 'Agent' | 'Architect' | 'Conformance' | 'Settings';
   keywords?: string[];
   /** Studio whose page runs the command; the palette navigates there first. */
   route?: StudioRoute;
@@ -28,7 +28,6 @@ export interface CommandSpec {
 
 export const COMMANDS: CommandSpec[] = [
   { id: 'studio.home', title: 'Go to Home', group: 'Go to', keywords: ['start', 'landing', 'david', 'prompt'] },
-  { id: 'studio.ask', title: 'Go to Ask', group: 'Go to', keywords: ['rag', 'search', 'docs', 'question'] },
   { id: 'studio.ide', title: 'Go to IDE', group: 'Go to', keywords: ['editor', 'code', 'agent'] },
   { id: 'studio.evaluation', title: 'Go to Evaluation', group: 'Go to', keywords: ['benchmark', 'metrics', 'dashboard'] },
   { id: 'studio.architect', title: 'Go to Architect', group: 'Go to', keywords: ['arcgen', 'srs', 'design'] },
@@ -61,16 +60,13 @@ export const COMMANDS: CommandSpec[] = [
   { id: 'chat.new', title: 'New chat', group: 'Agent', route: '/ide', keywords: ['clear', 'conversation', 'reset'] },
   { id: 'chat.focus', title: 'Ask the agent…', group: 'Agent', route: '/ide', keywords: ['chat', 'prompt', 'message'] },
 
-  { id: 'ask.upload', title: 'Upload API document…', group: 'Ask', route: '/ask', keywords: ['ingest', 'openapi', 'spec'] },
-  { id: 'ask.settings', title: 'Retrieval settings…', group: 'Ask', route: '/ask', keywords: ['chunking', 'top k', 'strategy'] },
-
   { id: 'architect.generate', title: 'Generate architecture', group: 'Architect', route: '/architect', keywords: ['arcgen', 'srs', 'phase b'] },
 
   { id: 'conformance.run', title: 'Run conformance check', group: 'Conformance', route: '/conformance', keywords: ['audit', 'scan', 'violations'] },
 
   { id: 'model.select', title: 'Select model…', group: 'Settings', keywords: ['llm', 'ollama', 'gpt', 'gemini'], args: [{ name: 'model', kind: 'choice', title: 'Model' }] },
   { id: 'settings.apiKeys', title: 'Configure API keys…', group: 'Settings', route: '/ide', keywords: ['openai', 'anthropic', 'gemini', 'cloud'] },
-  { id: 'settings.toggleEval', title: 'Toggle Evaluation & Ask tabs', group: 'Settings', keywords: ['eval', 'evaluation', 'benchmark', 'ask', 'tabs', 'show', 'hide'] },
+  { id: 'settings.toggleEval', title: 'Toggle Evaluation tab', group: 'Settings', keywords: ['eval', 'evaluation', 'benchmark', 'tabs', 'show', 'hide'] },
   { id: 'settings.discord', title: 'Connect Discord bot & channel…', group: 'Settings', route: '/discord', keywords: ['invite', 'webhook', 'slash', 'channel', 'ci'] },
 ];
 

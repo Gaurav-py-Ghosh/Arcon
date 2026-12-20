@@ -16,7 +16,7 @@ export default function IdePage() {
           studios work at any width.
         </p>
         <nav aria-label="Other studios" className="flex flex-wrap justify-center gap-2 text-sm">
-          {[['/ask', 'Ask'], ['/evaluation', 'Evaluation'], ['/architect', 'Architect'], ['/conformance', 'Conformance']].map(([href, label]) => (
+          {[['/evaluation', 'Evaluation'], ['/architect', 'Architect'], ['/conformance', 'Conformance']].map(([href, label]) => (
             <Link key={href} href={href} className="px-3 py-1.5 rounded-control border border-line text-fg-soft hover:bg-raised">
               {label}
             </Link>
