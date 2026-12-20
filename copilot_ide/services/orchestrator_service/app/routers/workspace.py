@@ -13,7 +13,7 @@ from typing import Any, Dict, List, Optional
 
 import httpx
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from ..config import IGNORED_DIRS, RAG_SERVICE_URL, WORKSPACE_ROOT
 from ..services.github_workspace import GitHubWorkspaceClient
@@ -53,6 +53,16 @@ _HIDDEN_SUFFIXES = (".pyc", ".tmp", ".swp", ".pem", ".key")
 class OpenProjectRequest(BaseModel):
     path: str
     create_if_missing: Optional[bool] = False
+
+
+class UploadFolderFileItem(BaseModel):
+    path: str
+    content: str
+
+
+class UploadFolderRequest(BaseModel):
+    project_name: str
+    files: List[UploadFolderFileItem] = Field(default_factory=list)
 
 
 class IndexCodebaseRequest(BaseModel):
@@ -133,7 +143,14 @@ def open_workspace_project(req: OpenProjectRequest):
                     encoding="utf-8",
                 )
         else:
-            raise HTTPException(status_code=400, detail=f"Directory not found: {req.path}")
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Directory not found on server: {req.path}. "
+                    "On the hosted cloud deployment, click Browse to upload a folder from your computer, "
+                    "paste a GitHub URL, or run 'archon ui' locally."
+                ),
+            )
     elif not target_path.is_dir():
         raise HTTPException(status_code=400, detail=f"Path is not a directory: {req.path}")
 
@@ -152,6 +169,81 @@ def open_workspace_project(req: OpenProjectRequest):
         "project_path": normalized_path,
         "git_branch": get_active_git_branch(target_path),
         "recent_projects": get_recent_projects(),
+    }
+
+
+@router.post("/upload-folder")
+def upload_workspace_folder(req: UploadFolderRequest):
+    """Upload a local project folder from the browser onto the hosted server as the active workspace."""
+    if not req.files:
+        raise HTTPException(status_code=400, detail="No text files were provided in the uploaded folder.")
+    if len(req.files) > 500:
+        raise HTTPException(status_code=400, detail="Too many files (max 500 text files per upload).")
+
+    raw_name = (req.project_name or "").strip()
+    slug = re.sub(r"[^a-zA-Z0-9._-]+", "_", raw_name).strip("._-") or "uploaded_project"
+    dest_dir = (WORKSPACE_ROOT / "test_codebases" / "uploaded" / slug).resolve()
+    base_dir = (WORKSPACE_ROOT / "test_codebases" / "uploaded").resolve()
+    try:
+        dest_dir.relative_to(base_dir)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid project name.")
+
+    max_file_bytes = 1024 * 1024
+    max_total_bytes = 20 * 1024 * 1024
+    total_bytes = 0
+    valid_entries: List[tuple[Path, bytes]] = []
+
+    for item in req.files:
+        rel = (item.path or "").replace("\\", "/").lstrip("/")
+        if not rel:
+            continue
+        parts = [p for p in rel.split("/") if p]
+        if not parts:
+            continue
+        if any(p == ".." or p in IGNORED_DIRS or p == ".git" or p.startswith(".git") for p in parts):
+            continue
+        filename = parts[-1]
+        if (
+            filename in _HIDDEN_SECRET_FILES
+            or filename.startswith(".env")
+            or filename.endswith(_HIDDEN_SUFFIXES)
+        ):
+            continue
+        encoded = (item.content or "").encode("utf-8", errors="replace")
+        if len(encoded) > max_file_bytes:
+            continue
+        total_bytes += len(encoded)
+        if total_bytes > max_total_bytes:
+            raise HTTPException(status_code=413, detail="Uploaded folder exceeds the 20 MB text limit.")
+        target_file = (dest_dir / Path(*parts)).resolve()
+        try:
+            target_file.relative_to(dest_dir)
+        except ValueError:
+            continue
+        valid_entries.append((target_file, encoded))
+
+    if not valid_entries:
+        raise HTTPException(status_code=400, detail="No valid text/code files remained after filtering ignored files.")
+
+    if dest_dir.exists():
+        shutil.rmtree(dest_dir, ignore_errors=True)
+    dest_dir.mkdir(parents=True, exist_ok=True)
+
+    for target_file, encoded in valid_entries:
+        target_file.parent.mkdir(parents=True, exist_ok=True)
+        target_file.write_bytes(encoded)
+
+    set_active_workspace_root(dest_dir)
+    normalized_path = str(dest_dir).replace("\\", "/")
+    add_recent_project(normalized_path)
+    return {
+        "status": "success",
+        "current_project": raw_name or slug,
+        "project_path": normalized_path,
+        "git_branch": get_active_git_branch(dest_dir),
+        "recent_projects": get_recent_projects(),
+        "files_uploaded": len(valid_entries),
     }
 
 

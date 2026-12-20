@@ -83,7 +83,7 @@ File-by-file navigation index for Archon on branch `main`. Update this file when
 - [copilot_ide/services/orchestrator_service/app/config.py](file:///home/zelvis/Projects/Archon/copilot_ide/services/orchestrator_service/app/config.py) — Service URLs, model settings, `WORKSPACE_ROOT`, and timeout settings.
 - `routers/` — Route modules:
   - [health_rag.py](file:///home/zelvis/Projects/Archon/copilot_ide/services/orchestrator_service/app/routers/health_rag.py) (`/health`, `/api/database`, `/api/search`, `/api/ingest`, `/api/ingest-workspace` with in-process SCIP fallback when `ingestion-service` is unreachable)
-  - [workspace.py](file:///home/zelvis/Projects/Archon/copilot_ide/services/orchestrator_service/app/routers/workspace.py) (`/api/files`, `/api/file`, `/api/workspaces`, `/api/workspace/search`, `/api/flow-trace`, `/api/knowledge-graph`, `/api/suggest-context`)
+  - [workspace.py](file:///home/zelvis/Projects/Archon/copilot_ide/services/orchestrator_service/app/routers/workspace.py) (`/api/files`, `/api/file`, `/api/workspaces`, `/api/workspace/upload-folder`, `/api/workspace/search`, `/api/flow-trace`, `/api/knowledge-graph`, `/api/suggest-context`)
   - [terminal.py](file:///home/zelvis/Projects/Archon/copilot_ide/services/orchestrator_service/app/routers/terminal.py) (`/api/terminal/exec`)
   - [github.py](file:///home/zelvis/Projects/Archon/copilot_ide/services/orchestrator_service/app/routers/github.py) (`/api/github/*`)
   - [agent.py](file:///home/zelvis/Projects/Archon/copilot_ide/services/orchestrator_service/app/routers/agent.py) (`/api/generate`, `/api/models`)

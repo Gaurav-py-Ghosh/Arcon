@@ -152,6 +152,145 @@ export function useProjectActions(ide: IdeProps & IdeStore & ApiKeysApi & Editor
     }
   };
 
+  // Upload a local folder picked from the browser onto the hosted server (for cloud deployments)
+  const handleUploadLocalFolder = async (files: FileList): Promise<boolean> => {
+    const fileList = Array.from(files || []);
+    if (fileList.length === 0) return false;
+
+    const firstRel = (fileList[0] as File & { webkitRelativePath?: string }).webkitRelativePath || fileList[0].name;
+    const folderName = firstRel.split('/')[0] || 'uploaded_project';
+
+    const skipDirs = new Set([
+      'node_modules', '.git', '.venv', 'venv', '__pycache__',
+      '.next', 'out', 'dist', 'build', '.pytest_cache', 'coverage',
+    ]);
+    const binaryExts = new Set([
+      '.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.pdf', '.zip', '.tar', '.gz',
+      '.woff', '.woff2', '.ttf', '.eot', '.mp4', '.mp3', '.wav', '.exe', '.dll',
+      '.so', '.dylib', '.pyc', '.class', '.jar', '.db', '.sqlite', '.sqlite3', '.bin',
+    ]);
+    const maxFiles = 400;
+    const maxFileBytes = 512 * 1024;
+    const maxTotalBytes = 15 * 1024 * 1024;
+
+    let totalBytes = 0;
+    const payloadFiles: Array<{ path: string; content: string }> = [];
+
+    for (const file of fileList) {
+      if (payloadFiles.length >= maxFiles) break;
+      const rawRel = ((file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name).replace(/\\/g, '/');
+      const relParts = rawRel.split('/').filter(Boolean);
+      const trimmedParts = relParts.length > 1 && relParts[0] === folderName ? relParts.slice(1) : relParts;
+      if (trimmedParts.length === 0) continue;
+      if (trimmedParts.some(p => skipDirs.has(p) || p === '..')) continue;
+
+      const fileName = trimmedParts[trimmedParts.length - 1];
+      const lowerName = fileName.toLowerCase();
+      if (
+        lowerName === '.env' ||
+        lowerName.startsWith('.env.') ||
+        lowerName.endsWith('.pem') ||
+        lowerName.endsWith('.key') ||
+        lowerName.startsWith('id_rsa') ||
+        lowerName.startsWith('id_ed25519')
+      ) {
+        continue;
+      }
+      const dotIdx = lowerName.lastIndexOf('.');
+      if (dotIdx >= 0 && binaryExts.has(lowerName.slice(dotIdx))) continue;
+      if (file.size > maxFileBytes) continue;
+      if (totalBytes + file.size > maxTotalBytes) break;
+
+      try {
+        const text = await file.text();
+        if (text.includes('\u0000')) continue;
+        totalBytes += text.length;
+        payloadFiles.push({ path: trimmedParts.join('/'), content: text });
+      } catch {
+        continue;
+      }
+    }
+
+    if (payloadFiles.length === 0) {
+      toast({
+        tone: 'error',
+        title: `No code files found in ${folderName}`,
+        detail: 'Binary files, node_modules, .git, and .env files are skipped automatically.',
+      });
+      return false;
+    }
+
+    try {
+      const res = await fetch(`${apiBase}/api/workspace/upload-folder`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ project_name: folderName, files: payloadFiles }),
+      });
+      if (!res.ok) {
+        toast({
+          tone: 'error',
+          title: `Couldn't upload ${folderName}`,
+          detail: errorDetail(await res.text()),
+        });
+        return false;
+      }
+      const data = await res.json();
+      setCurrentProjectName(data.current_project);
+      setCurrentProjectPath(data.project_path);
+      setGitBranch(data.git_branch || 'main');
+      setRecentProjects(data.recent_projects || []);
+      setIsGitHubWorkspace(false);
+      setGithubRepoInfo(null);
+      setShowOpenProjectModal(false);
+      setOpenTabs([]);
+      setActiveTabPath('');
+      setEditorContent('');
+      editorStates.current.clear();
+      setTerminals(prev => prev.map(t => ({ ...t, cwd: data.project_path })));
+      writeLastProject(data.project_path);
+
+      const treeRes = await fetch(`${apiBase}/api/workspace/tree`);
+      if (treeRes.ok) {
+        const treeData = await treeRes.json();
+        setWorkspaceTree(treeData.tree || []);
+      }
+      await syncSessionMarkers(data.project_path);
+
+      setTimeout(async () => {
+        try {
+          const readmeRes = await fetch(`${apiBase}/api/workspace/file?path=README.md`);
+          if (readmeRes.ok) {
+            const fileData = await readmeRes.json();
+            const newTab = {
+              path: fileData.path,
+              name: fileData.filename,
+              content: fileData.content,
+              original: fileData.content,
+              source: 'workspace' as const,
+            };
+            setOpenTabs([newTab]);
+            setActiveTabPath(fileData.path);
+            setEditorContent(fileData.content);
+          }
+        } catch {}
+      }, 150);
+
+      toast({
+        tone: 'success',
+        title: `Opened ${data.current_project}`,
+        detail: `${data.files_uploaded} file(s) imported into hosted workspace.`,
+      });
+      return true;
+    } catch {
+      toast({
+        tone: 'error',
+        title: `Couldn't upload ${folderName}`,
+        detail: serviceDown,
+      });
+      return false;
+    }
+  };
+
   // Load the recent list, plus the open project's branch and tree. With no project open, only the recent list loads.
   const fetchProjectsAndTree = async () => {
     const linked = ide.deepLink?.project;
@@ -381,6 +520,7 @@ export function useProjectActions(ide: IdeProps & IdeStore & ApiKeysApi & Editor
   return {
     fetchProjectsAndTree,
     handleOpenProject,
+    handleUploadLocalFolder,
     fetchAllFiles,
     handleDeleteItem,
     handleRenameItem,

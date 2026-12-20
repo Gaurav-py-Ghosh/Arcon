@@ -27,6 +27,7 @@ export function IdeDialogs() {
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const [workspaceTab, setWorkspaceTab] = useState<'open' | 'file' | 'scaffold'>('open');
   const [filePathInput, setFilePathInput] = useState('');
+  const [uploadingFolder, setUploadingFolder] = useState(false);
   const [browsing, setBrowsing] = useState(false);
   const [browseDirData, setBrowseDirData] = useState<{
     current_path: string;
@@ -61,6 +62,7 @@ export function IdeDialogs() {
     handleOpenFile,
     handleOpenProject,
     handlePickLocalFiles,
+    handleUploadLocalFolder,
     handleSaveApiKey,
     handleTestApiKey,
     projectPathInput,
@@ -116,6 +118,10 @@ export function IdeDialogs() {
     }
   }, [showApiKeysModal]);
 
+  const isHostedOrigin =
+    typeof window !== 'undefined' &&
+    !['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
+
   const handleFolderPicked = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
@@ -125,11 +131,20 @@ export function IdeDialogs() {
       const res = await fetch(`${API_BASE}/api/workspace/resolve-folder?name=${encodeURIComponent(folderName)}`);
       if (res.ok) {
         const data = await res.json();
-        setProjectPathInput(data.path);
-        return;
+        if (data.found) {
+          setProjectPathInput(data.path);
+          e.target.value = '';
+          return;
+        }
       }
     } catch {}
-    setProjectPathInput(folderName);
+    setUploadingFolder(true);
+    try {
+      await handleUploadLocalFolder(files);
+    } finally {
+      setUploadingFolder(false);
+      e.target.value = '';
+    }
   };
 
   const loadDirectories = async (path?: string) => {
@@ -243,14 +258,20 @@ export function IdeDialogs() {
                       />
                       <button
                         type="button"
+                        disabled={uploadingFolder}
                         onClick={() => folderInputRef.current?.click()}
-                        title="Choose folder"
-                        className="bg-raised hover:bg-overlay text-fg-soft border border-line px-3 py-2 rounded-control text-xs font-medium flex items-center gap-1.5 cursor-pointer flex-shrink-0"
+                        title="Choose folder from your computer"
+                        className="bg-raised hover:bg-overlay text-fg-soft border border-line px-3 py-2 rounded-control text-xs font-medium flex items-center gap-1.5 cursor-pointer flex-shrink-0 disabled:opacity-60"
                       >
                         <Icons.FolderClosed />
-                        <span>Browse</span>
+                        <span>{uploadingFolder ? 'Uploading…' : 'Browse'}</span>
                       </button>
                     </div>
+                    {isHostedOrigin && (
+                      <p className="text-[11px] text-fg-subtle">
+                        Hosted mode: click <span className="text-fg-soft font-medium">Browse</span> to upload a project folder from your computer, or paste a GitHub URL.
+                      </p>
+                    )}
 
                     <div className="flex items-center justify-between pt-1">
                       <div className="flex items-center gap-3">

@@ -1,8 +1,10 @@
 """Unified Cloud + Local LLM discovery, routing, and SSE streaming gateway."""
 from __future__ import annotations
 
+import asyncio
 import json
 import os
+import re
 import time
 from pathlib import Path
 from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
@@ -28,7 +30,7 @@ VALID_CLOUD_MODELS: Dict[str, List[str]] = {
     "openai": ["gpt-4.1", "gpt-4.1-mini", "gpt-4.1-nano", "o3", "o4-mini"],
     "anthropic": ["claude-sonnet-4-20250514", "claude-3-7-sonnet-latest", "claude-3-5-haiku-latest"],
     "gemini": ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.5-flash-lite"],
-    "groq": ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "llama-3.3-70b-versatile"],
+    "groq": ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "llama-3.3-70b-versatile", "llama-3.1-8b-instant"],
     "openrouter": ["qwen/qwen3-coder:free", "deepseek/deepseek-chat-v3-0324:free", "anthropic/claude-sonnet-4"],
 }
 
@@ -266,6 +268,8 @@ def resolve_model_spec(
                 provider = "gemini"
             elif chosen.startswith("claude-"):
                 provider = "anthropic"
+            elif chosen.startswith(("llama-", "meta-llama/", "qwen/", "openai/gpt-oss", "moonshotai/", "mixtral-")):
+                provider = "groq"
             elif chosen.startswith(("gpt-", "o3", "o4-")):
                 provider = "openai"
             else:
@@ -298,6 +302,90 @@ def resolve_model_spec(
     }
 
 
+def _parse_retry_after_seconds(resp: httpx.Response, default: float = 2.0) -> float:
+    """Parse Retry-After header or Groq 'try again in ...' duration with a small safety buffer."""
+    try:
+        hdr = resp.headers.get("retry-after")
+    except Exception:
+        hdr = None
+    if hdr:
+        try:
+            return max(0.05, float(hdr) + 0.35)
+        except ValueError:
+            pass
+    text = ""
+    try:
+        text = resp.text or ""
+    except Exception:
+        text = ""
+    m = re.search(r"try again in (?:(\d+)m)?([\d.]+)(ms|s)\b", text, re.IGNORECASE)
+    if m:
+        mins = float(m.group(1)) if m.group(1) else 0.0
+        val = float(m.group(2))
+        unit = m.group(3).lower()
+        secs = val / 1000.0 if unit == "ms" else val
+        return max(0.05, mins * 60.0 + secs + 0.35)
+    return default
+
+
+def _build_failover_candidates(
+    primary: Dict[str, Any],
+    workspace: Optional[Path] = None,
+    home: Optional[Path] = None,
+) -> List[Dict[str, Any]]:
+    """Build ordered failover list: primary -> alternate models (same TPM isolation) -> cross-provider backup."""
+    candidates: List[Dict[str, Any]] = [primary]
+    prov = primary.get("provider")
+    sec = SecretStore(home=home)
+    cfg = load_platform_config(workspace=workspace, home=sec.home)
+
+    if prov == "groq":
+        primary_model = str(primary.get("model") or "")
+        for alt_model in ("llama-3.3-70b-versatile", "openai/gpt-oss-20b", "llama-3.1-8b-instant"):
+            if alt_model != primary_model:
+                candidates.append({
+                    **primary,
+                    "spec": f"groq:{alt_model}",
+                    "model": alt_model,
+                })
+        omnikey_key, _ = sec.get_key("omnikey")
+        if not omnikey_key:
+            omnikey_key = (os.getenv("OMNIKEY_API_KEY") or "").strip()
+        if omnikey_key:
+            ok_base = normalize_runtime_url(
+                cfg.provider_urls.get("omnikey") or "https://omnikey-ai-unified-key-manager.onrender.com/v1beta"
+            )
+            candidates.append({
+                "spec": "omnikey:auto",
+                "provider": "omnikey",
+                "kind": "omnikey",
+                "model": "auto",
+                "base_url": ok_base,
+                "api_key": omnikey_key,
+                "requires_key": True,
+            })
+    elif prov == "omnikey":
+        groq_key, _ = sec.get_key("groq")
+        if not groq_key:
+            groq_key = (os.getenv("GROQ_API_KEY") or os.getenv("GROQ_API_KEY_2") or "").strip()
+        if groq_key:
+            for alt_model in ("llama-3.3-70b-versatile", "openai/gpt-oss-20b"):
+                candidates.append({
+                    "spec": f"groq:{alt_model}",
+                    "provider": "groq",
+                    "kind": "groq",
+                    "model": alt_model,
+                    "base_url": "",
+                    "api_key": groq_key,
+                    "requires_key": True,
+                })
+    return candidates
+
+
+def _is_retryable_status(status: int) -> bool:
+    return status in (429, 502, 503, 504)
+
+
 def _extract_error(body: str, status_code: int) -> str:
     try:
         parsed = json.loads(body)
@@ -325,215 +413,269 @@ async def stream_chat(
     home: Optional[Path] = None,
 ) -> AsyncIterator[Dict[str, Any]]:
     """Stream tokens uniformly across Ollama, LM Studio, custom local OpenAI-compat, and cloud APIs."""
-    target = resolve_model_spec(model_spec=model_spec, role=role, workspace=workspace, home=home)
-    kind = target["kind"]
-    provider = target["provider"]
-    model = target["model"]
-    base_url = target["base_url"]
-    api_key = target["api_key"]
-
-    if target["requires_key"] and not api_key:
-        yield {"error": f"No API key configured for '{provider}'. Run `archon models set-key {provider}`."}
+    primary = resolve_model_spec(model_spec=model_spec, role=role, workspace=workspace, home=home)
+    if primary["requires_key"] and not primary["api_key"]:
+        yield {"error": f"No API key configured for '{primary['provider']}'. Run `archon models set-key {primary['provider']}`."}
         return
 
-    # Trace the streaming LLM call with LangSmith
-    with trace_llm_call(provider, model, role) as rt:
-        try:
-            async with httpx.AsyncClient(transport=transport, timeout=None) as client:
-                if kind == "ollama":
-                    async with client.stream(
-                        "POST",
-                        f"{base_url}/api/chat",
-                        json={
-                            "model": model,
-                            "messages": messages,
-                            "stream": True,
-                            "options": {"temperature": temperature},
-                        },
-                    ) as response:
-                        if response.status_code != 200:
-                            err = (await response.aread()).decode("utf-8", errors="replace")
-                            yield {"error": _extract_error(err, response.status_code)}
-                            return
-                        async for line in response.aiter_lines():
-                            if not line.strip():
-                                continue
-                            try:
-                                chunk = json.loads(line)
-                                tok = (chunk.get("message") or {}).get("content", "")
-                                if tok:
-                                    yield {"token": tok}
-                                if chunk.get("done"):
-                                    u = _normalize_usage(chunk.get("prompt_eval_count"), chunk.get("eval_count"))
-                                    if rt and u["total_tokens"]:
-                                        update_llm_tokens(rt, u["prompt_tokens"], u["completion_tokens"], model=model, provider=provider)
+    candidates = _build_failover_candidates(primary, workspace=workspace, home=home)
+    last_error = "Request failed"
+
+    for cand_idx, target in enumerate(candidates):
+        kind = target["kind"]
+        provider = target["provider"]
+        model = target["model"]
+        base_url = target["base_url"]
+        api_key = target["api_key"]
+        has_next = cand_idx < len(candidates) - 1
+
+        max_tries = 2 if kind in ("groq", "omnikey") else 1
+        for attempt_idx in range(max_tries):
+            emitted_any = False
+            retry_wait: Optional[float] = None
+            should_failover = False
+
+            # Trace the streaming LLM call with LangSmith
+            with trace_llm_call(provider, model, role) as rt:
+                try:
+                    async with httpx.AsyncClient(transport=transport, timeout=None) as client:
+                        if kind == "ollama":
+                            async with client.stream(
+                                "POST",
+                                f"{base_url}/api/chat",
+                                json={
+                                    "model": model,
+                                    "messages": messages,
+                                    "stream": True,
+                                    "options": {"temperature": temperature},
+                                },
+                            ) as response:
+                                if response.status_code != 200:
+                                    err = (await response.aread()).decode("utf-8", errors="replace")
+                                    yield {"error": _extract_error(err, response.status_code)}
+                                    return
+                                async for line in response.aiter_lines():
+                                    if not line.strip():
+                                        continue
+                                    try:
+                                        chunk = json.loads(line)
+                                        tok = (chunk.get("message") or {}).get("content", "")
+                                        if tok:
+                                            emitted_any = True
+                                            yield {"token": tok}
+                                        if chunk.get("done"):
+                                            u = _normalize_usage(chunk.get("prompt_eval_count"), chunk.get("eval_count"))
+                                            if rt and u["total_tokens"]:
+                                                update_llm_tokens(rt, u["prompt_tokens"], u["completion_tokens"], model=model, provider=provider)
+                                            yield {"done": True}
+                                            return
+                                    except json.JSONDecodeError:
+                                        continue
+                                yield {"done": True}
+                                return
+
+                        if kind in ("openai_compat", "openai", "groq", "openrouter", "freellmapi"):
+                            endpoint_map = {
+                                "openai": "https://api.openai.com/v1/chat/completions",
+                                "groq": "https://api.groq.com/openai/v1/chat/completions",
+                                "openrouter": f"{base_url or 'https://openrouter.ai/api/v1'}/chat/completions",
+                                "freellmapi": f"{base_url}/chat/completions",
+                                "openai_compat": f"{base_url}/chat/completions",
+                            }
+                            endpoint = endpoint_map[kind]
+                            headers = {"Content-Type": "application/json"}
+                            if api_key:
+                                headers["Authorization"] = f"Bearer {api_key}"
+                            chat_payload: Dict[str, Any] = {
+                                "model": model,
+                                "messages": messages,
+                                "stream": True,
+                                "temperature": temperature,
+                            }
+                            if kind in ("openai", "groq"):
+                                chat_payload["stream_options"] = {"include_usage": True}
+                            if kind == "groq" and "gpt-oss" in model.lower():
+                                chat_payload["reasoning_effort"] = "low"
+                            async with client.stream(
+                                "POST",
+                                endpoint,
+                                headers=headers,
+                                json=chat_payload,
+                            ) as response:
+                                if response.status_code != 200:
+                                    err_bytes = await response.aread()
+                                    err = err_bytes.decode("utf-8", errors="replace")
+                                    last_error = _extract_error(err, response.status_code)
+                                    if _is_retryable_status(response.status_code):
+                                        wait_s = _parse_retry_after_seconds(response, default=2.0)
+                                        if attempt_idx + 1 < max_tries and wait_s <= 6.0:
+                                            retry_wait = wait_s
+                                        elif has_next:
+                                            should_failover = True
+                                    elif response.status_code == 404 and has_next:
+                                        should_failover = True
+                                    if retry_wait is None and not should_failover:
+                                        yield {"error": last_error}
+                                        return
+                                else:
+                                    stream_usage = _normalize_usage()
+                                    async for line in response.aiter_lines():
+                                        if line.startswith("data: ") and line.strip() != "data: [DONE]":
+                                            try:
+                                                chunk = json.loads(line[6:])
+                                                choices = chunk.get("choices") or []
+                                                tok = (choices[0].get("delta", {}) if choices else {}).get("content", "")
+                                                if tok:
+                                                    emitted_any = True
+                                                    yield {"token": tok}
+                                                raw_u = chunk.get("usage")
+                                                if isinstance(raw_u, dict):
+                                                    stream_usage = _normalize_usage(
+                                                        raw_u.get("prompt_tokens"),
+                                                        raw_u.get("completion_tokens"),
+                                                        raw_u.get("total_tokens"),
+                                                    )
+                                            except (json.JSONDecodeError, IndexError):
+                                                continue
+                                    if rt and stream_usage["total_tokens"]:
+                                        update_llm_tokens(rt, stream_usage["prompt_tokens"], stream_usage["completion_tokens"], model=model, provider=provider)
                                     yield {"done": True}
                                     return
-                            except json.JSONDecodeError:
-                                continue
-                        yield {"done": True}
-                        return
 
-                if kind in ("openai_compat", "openai", "groq", "openrouter", "freellmapi"):
-                    endpoint_map = {
-                        "openai": "https://api.openai.com/v1/chat/completions",
-                        "groq": "https://api.groq.com/openai/v1/chat/completions",
-                        "openrouter": f"{base_url or 'https://openrouter.ai/api/v1'}/chat/completions",
-                        "freellmapi": f"{base_url}/chat/completions",
-                        "openai_compat": f"{base_url}/chat/completions",
-                    }
-                    endpoint = endpoint_map[kind]
-                    headers = {"Content-Type": "application/json"}
-                    if api_key:
-                        headers["Authorization"] = f"Bearer {api_key}"
-                    chat_payload: Dict[str, Any] = {
-                        "model": model,
-                        "messages": messages,
-                        "stream": True,
-                        "temperature": temperature,
-                    }
-                    if kind in ("openai", "groq"):
-                        chat_payload["stream_options"] = {"include_usage": True}
-                    async with client.stream(
-                        "POST",
-                        endpoint,
-                        headers=headers,
-                        json=chat_payload,
-                    ) as response:
-                        if response.status_code != 200:
-                            err = (await response.aread()).decode("utf-8", errors="replace")
-                            yield {"error": _extract_error(err, response.status_code)}
-                            return
-                        stream_usage = _normalize_usage()
-                        async for line in response.aiter_lines():
-                            if line.startswith("data: ") and line.strip() != "data: [DONE]":
-                                try:
-                                    chunk = json.loads(line[6:])
-                                    choices = chunk.get("choices") or []
-                                    tok = (choices[0].get("delta", {}) if choices else {}).get("content", "")
-                                    if tok:
-                                        yield {"token": tok}
-                                    raw_u = chunk.get("usage")
-                                    if isinstance(raw_u, dict):
-                                        stream_usage = _normalize_usage(
-                                            raw_u.get("prompt_tokens"),
-                                            raw_u.get("completion_tokens"),
-                                            raw_u.get("total_tokens"),
-                                        )
-                                except (json.JSONDecodeError, IndexError):
-                                    continue
-                        if rt and stream_usage["total_tokens"]:
-                            update_llm_tokens(rt, stream_usage["prompt_tokens"], stream_usage["completion_tokens"], model=model, provider=provider)
-                        yield {"done": True}
-                        return
+                        if kind == "anthropic":
+                            system_text = "\n\n".join(m["content"] for m in messages if m.get("role") == "system").strip()
+                            chat_msgs = [m for m in messages if m.get("role") != "system"]
+                            payload: Dict[str, Any] = {
+                                "model": model,
+                                "max_tokens": 8192,
+                                "messages": chat_msgs,
+                                "stream": True,
+                                "temperature": temperature,
+                            }
+                            if system_text:
+                                payload["system"] = system_text
+                            async with client.stream(
+                                "POST",
+                                "https://api.anthropic.com/v1/messages",
+                                headers={
+                                    "x-api-key": api_key,
+                                    "anthropic-version": "2023-06-01",
+                                    "Content-Type": "application/json",
+                                },
+                                json=payload,
+                            ) as response:
+                                if response.status_code != 200:
+                                    err = (await response.aread()).decode("utf-8", errors="replace")
+                                    yield {"error": _extract_error(err, response.status_code)}
+                                    return
+                                ant_in, ant_out = 0, 0
+                                async for line in response.aiter_lines():
+                                    if line.startswith("data: "):
+                                        try:
+                                            chunk = json.loads(line[6:])
+                                            ctype = chunk.get("type")
+                                            if ctype == "message_start":
+                                                u = (chunk.get("message") or {}).get("usage") or {}
+                                                ant_in = int(u.get("input_tokens") or ant_in)
+                                            elif ctype == "message_delta":
+                                                u = chunk.get("usage") or {}
+                                                ant_out = int(u.get("output_tokens") or ant_out)
+                                            elif ctype == "content_block_delta":
+                                                tok = (chunk.get("delta") or {}).get("text", "")
+                                                if tok:
+                                                    emitted_any = True
+                                                    yield {"token": tok}
+                                        except json.JSONDecodeError:
+                                            continue
+                                if rt and (ant_in or ant_out):
+                                    update_llm_tokens(rt, ant_in, ant_out, model=model, provider=provider)
+                                yield {"done": True}
+                                return
 
-                if kind == "anthropic":
-                    system_text = "\n\n".join(m["content"] for m in messages if m.get("role") == "system").strip()
-                    chat_msgs = [m for m in messages if m.get("role") != "system"]
-                    payload: Dict[str, Any] = {
-                        "model": model,
-                        "max_tokens": 8192,
-                        "messages": chat_msgs,
-                        "stream": True,
-                        "temperature": temperature,
-                    }
-                    if system_text:
-                        payload["system"] = system_text
-                    async with client.stream(
-                        "POST",
-                        "https://api.anthropic.com/v1/messages",
-                        headers={
-                            "x-api-key": api_key,
-                            "anthropic-version": "2023-06-01",
-                            "Content-Type": "application/json",
-                        },
-                        json=payload,
-                    ) as response:
-                        if response.status_code != 200:
-                            err = (await response.aread()).decode("utf-8", errors="replace")
-                            yield {"error": _extract_error(err, response.status_code)}
-                            return
-                        ant_in, ant_out = 0, 0
-                        async for line in response.aiter_lines():
-                            if line.startswith("data: "):
-                                try:
-                                    chunk = json.loads(line[6:])
-                                    ctype = chunk.get("type")
-                                    if ctype == "message_start":
-                                        u = (chunk.get("message") or {}).get("usage") or {}
-                                        ant_in = int(u.get("input_tokens") or ant_in)
-                                    elif ctype == "message_delta":
-                                        u = chunk.get("usage") or {}
-                                        ant_out = int(u.get("output_tokens") or ant_out)
-                                    elif ctype == "content_block_delta":
-                                        tok = (chunk.get("delta") or {}).get("text", "")
-                                        if tok:
-                                            yield {"token": tok}
-                                except json.JSONDecodeError:
-                                    continue
-                        if rt and (ant_in or ant_out):
-                            update_llm_tokens(rt, ant_in, ant_out, model=model, provider=provider)
-                        yield {"done": True}
-                        return
+                        if kind in ("gemini", "omnikey"):
+                            system_text = "\n\n".join(m["content"] for m in messages if m.get("role") == "system").strip()
+                            chat_msgs = [m for m in messages if m.get("role") != "system"]
+                            contents = [
+                                {
+                                    "role": "user" if m.get("role") == "user" else "model",
+                                    "parts": [{"text": m.get("content", "")}],
+                                }
+                                for m in chat_msgs
+                            ] or [{"role": "user", "parts": [{"text": "Hello"}]}]
+                            gem_payload: Dict[str, Any] = {
+                                "contents": contents,
+                                "generationConfig": {"temperature": temperature},
+                            }
+                            if system_text:
+                                gem_payload["systemInstruction"] = {"parts": [{"text": system_text}]}
 
-                if kind in ("gemini", "omnikey"):
-                    system_text = "\n\n".join(m["content"] for m in messages if m.get("role") == "system").strip()
-                    chat_msgs = [m for m in messages if m.get("role") != "system"]
-                    contents = [
-                        {
-                            "role": "user" if m.get("role") == "user" else "model",
-                            "parts": [{"text": m.get("content", "")}],
-                        }
-                        for m in chat_msgs
-                    ] or [{"role": "user", "parts": [{"text": "Hello"}]}]
-                    gem_payload: Dict[str, Any] = {
-                        "contents": contents,
-                        "generationConfig": {"temperature": temperature},
-                    }
-                    if system_text:
-                        gem_payload["systemInstruction"] = {"parts": [{"text": system_text}]}
-
-                    if kind == "omnikey":
-                        ok_base = base_url or "https://omnikey-ai-unified-key-manager.onrender.com/v1beta"
-                        endpoint = f"{ok_base}/models/{model}:streamGenerateContent?alt=sse&key={api_key}"
+                            if kind == "omnikey":
+                                ok_base = base_url or "https://omnikey-ai-unified-key-manager.onrender.com/v1beta"
+                                endpoint = f"{ok_base}/models/{model}:streamGenerateContent?alt=sse&key={api_key}"
+                            else:
+                                endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse"
+                            async with client.stream(
+                                "POST",
+                                endpoint,
+                                headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
+                                json=gem_payload,
+                            ) as response:
+                                if response.status_code != 200:
+                                    err_bytes = await response.aread()
+                                    err = err_bytes.decode("utf-8", errors="replace")
+                                    last_error = _extract_error(err, response.status_code)
+                                    if _is_retryable_status(response.status_code):
+                                        wait_s = _parse_retry_after_seconds(response, default=2.0)
+                                        if attempt_idx + 1 < max_tries and wait_s <= 6.0:
+                                            retry_wait = wait_s
+                                        elif has_next:
+                                            should_failover = True
+                                    elif response.status_code == 404 and has_next:
+                                        should_failover = True
+                                    if retry_wait is None and not should_failover:
+                                        yield {"error": last_error}
+                                        return
+                                else:
+                                    gem_usage = _normalize_usage()
+                                    async for line in response.aiter_lines():
+                                        if line.startswith("data: "):
+                                            try:
+                                                chunk = json.loads(line[6:])
+                                                cands = chunk.get("candidates") or []
+                                                if cands:
+                                                    for part in (cands[0].get("content") or {}).get("parts") or []:
+                                                        tok = part.get("text", "")
+                                                        if tok:
+                                                            emitted_any = True
+                                                            yield {"token": tok}
+                                                um = chunk.get("usageMetadata")
+                                                if isinstance(um, dict):
+                                                    gem_usage = _normalize_usage(
+                                                        um.get("promptTokenCount"),
+                                                        um.get("candidatesTokenCount"),
+                                                        um.get("totalTokenCount"),
+                                                    )
+                                            except (json.JSONDecodeError, IndexError):
+                                                continue
+                                    if rt and gem_usage["total_tokens"]:
+                                        update_llm_tokens(rt, gem_usage["prompt_tokens"], gem_usage["completion_tokens"], model=model, provider=provider)
+                                    yield {"done": True}
+                                    return
+                except Exception as exc:
+                    last_error = f"{provider} error: {exc}"
+                    if not emitted_any and has_next:
+                        should_failover = True
                     else:
-                        endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse"
-                    async with client.stream(
-                        "POST",
-                        endpoint,
-                        headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
-                        json=gem_payload,
-                    ) as response:
-                        if response.status_code != 200:
-                            err = (await response.aread()).decode("utf-8", errors="replace")
-                            yield {"error": _extract_error(err, response.status_code)}
-                            return
-                        gem_usage = _normalize_usage()
-                        async for line in response.aiter_lines():
-                            if line.startswith("data: "):
-                                try:
-                                    chunk = json.loads(line[6:])
-                                    cands = chunk.get("candidates") or []
-                                    if cands:
-                                        for part in (cands[0].get("content") or {}).get("parts") or []:
-                                            tok = part.get("text", "")
-                                            if tok:
-                                                yield {"token": tok}
-                                    um = chunk.get("usageMetadata")
-                                    if isinstance(um, dict):
-                                        gem_usage = _normalize_usage(
-                                            um.get("promptTokenCount"),
-                                            um.get("candidatesTokenCount"),
-                                            um.get("totalTokenCount"),
-                                        )
-                                except (json.JSONDecodeError, IndexError):
-                                    continue
-                        if rt and gem_usage["total_tokens"]:
-                            update_llm_tokens(rt, gem_usage["prompt_tokens"], gem_usage["completion_tokens"], model=model, provider=provider)
-                        yield {"done": True}
+                        yield {"error": last_error}
                         return
-        except Exception as exc:
-            yield {"error": f"{provider} error: {exc}"}
+
+            if retry_wait is not None:
+                await asyncio.sleep(retry_wait)
+                continue
+            if should_failover:
+                break
+
+    yield {"error": last_error}
 
 
 def _flatten_tool_messages_for_text(messages: List[Dict[str, Any]]) -> List[Dict[str, str]]:
@@ -601,25 +743,23 @@ async def complete_agent_step(
     allow_native_tools: bool = True,
 ) -> Dict[str, Any]:
     """Run one single non-streaming agent turn with automatic fallback from native tools to plain text/XML."""
-    target = resolve_model_spec(model_spec=model_spec, role=role, workspace=workspace, home=home)
-    kind = target["kind"]
-    provider = target["provider"]
-    model = target["model"]
-    base_url = target["base_url"]
-    api_key = target["api_key"]
-
-    if target["requires_key"] and not api_key:
+    primary = resolve_model_spec(model_spec=model_spec, role=role, workspace=workspace, home=home)
+    if primary["requires_key"] and not primary["api_key"]:
         return {
             "content": "",
             "tool_calls": [],
             "used_native_tools": False,
-            "error": f"No API key configured for '{provider}'. Run `archon models set-key {provider}`.",
+            "error": f"No API key configured for '{primary['provider']}'. Run `archon models set-key {primary['provider']}`.",
         }
 
-    model_key = f"{kind}:{provider}:{base_url}:{model}"
-    use_native = bool(allow_native_tools and tools and model_key not in _NO_NATIVE_TOOLS_MODELS)
+    candidates = _build_failover_candidates(primary, workspace=workspace, home=home)
 
-    async def _attempt(native: bool) -> Tuple[int, Dict[str, Any]]:
+    async def _attempt(target: Dict[str, Any], native: bool) -> Tuple[int, Dict[str, Any], Optional[float]]:
+        kind = target["kind"]
+        provider = target["provider"]
+        model = target["model"]
+        base_url = target["base_url"]
+        api_key = target["api_key"]
         req_msgs = list(messages) if native else _flatten_tool_messages_for_text(messages)
         async with httpx.AsyncClient(transport=transport, timeout=120.0) as client:
             if kind == "ollama":
@@ -633,7 +773,7 @@ async def complete_agent_step(
                     payload["tools"] = tools
                 resp = await client.post(f"{base_url}/api/chat", json=payload)
                 if resp.status_code != 200:
-                    return resp.status_code, {"error": _extract_error(resp.text, resp.status_code)}
+                    return resp.status_code, {"error": _extract_error(resp.text, resp.status_code)}, None
                 data = resp.json()
                 msg_obj = data.get("message") or {}
                 calls = _normalize_tool_calls_openai(msg_obj.get("tool_calls")) if native else []
@@ -646,7 +786,7 @@ async def complete_agent_step(
                     "provider": provider,
                     "model": model,
                     "error": None,
-                }
+                }, None
 
             if kind in ("openai_compat", "openai", "groq", "openrouter", "freellmapi"):
                 endpoint_map = {
@@ -666,12 +806,15 @@ async def complete_agent_step(
                     "stream": False,
                     "temperature": temperature,
                 }
+                if kind == "groq" and "gpt-oss" in model.lower():
+                    payload["reasoning_effort"] = "low"
                 if native and tools:
                     payload["tools"] = tools
                     payload["tool_choice"] = "auto"
                 resp = await client.post(endpoint, headers=headers, json=payload)
                 if resp.status_code != 200:
-                    return resp.status_code, {"error": _extract_error(resp.text, resp.status_code)}
+                    wait_s = _parse_retry_after_seconds(resp, default=2.0) if _is_retryable_status(resp.status_code) else None
+                    return resp.status_code, {"error": _extract_error(resp.text, resp.status_code)}, wait_s
                 raw_data = resp.json()
                 choices = raw_data.get("choices") or []
                 msg_obj = (choices[0].get("message") or {}) if choices else {}
@@ -690,7 +833,7 @@ async def complete_agent_step(
                     "provider": provider,
                     "model": model,
                     "error": None,
-                }
+                }, None
 
             if kind == "anthropic":
                 sys_text = "\n\n".join(str(m.get("content") or "") for m in req_msgs if m.get("role") == "system").strip()
@@ -759,7 +902,7 @@ async def complete_agent_step(
                     json=payload,
                 )
                 if resp.status_code != 200:
-                    return resp.status_code, {"error": _extract_error(resp.text, resp.status_code)}
+                    return resp.status_code, {"error": _extract_error(resp.text, resp.status_code)}, None
                 data = resp.json()
                 text_parts: List[str] = []
                 calls: List[Dict[str, Any]] = []
@@ -784,7 +927,7 @@ async def complete_agent_step(
                     "provider": provider,
                     "model": model,
                     "error": None,
-                }
+                }, None
 
             # Gemini / OmniKey
             sys_text = "\n\n".join(str(m.get("content") or "") for m in req_msgs if m.get("role") == "system").strip()
@@ -853,7 +996,8 @@ async def complete_agent_step(
                 json=gem_payload,
             )
             if resp.status_code != 200:
-                return resp.status_code, {"error": _extract_error(resp.text, resp.status_code)}
+                wait_s = _parse_retry_after_seconds(resp, default=2.0) if _is_retryable_status(resp.status_code) else None
+                return resp.status_code, {"error": _extract_error(resp.text, resp.status_code)}, wait_s
             data = resp.json()
             cands = data.get("candidates") or []
             text_parts = []
@@ -885,50 +1029,89 @@ async def complete_agent_step(
                 "provider": provider,
                 "model": model,
                 "error": None,
-            }
+            }, None
+
+    last_error = "Request failed"
+    last_provider = primary["provider"]
+    last_model = primary["model"]
+    last_native = bool(allow_native_tools and tools)
 
     try:
-        # Trace the LLM call with LangSmith
-        with trace_llm_call(provider, model, role) as rt:
-            t_call = time.perf_counter()
-            status, res = await _attempt(use_native)
-            if status in (400, 404, 422, 501) and use_native:
-                _NO_NATIVE_TOOLS_MODELS.add(model_key)
-                t_retry = time.perf_counter()
-                _status2, res2 = await _attempt(False)
-                if isinstance(res2, dict):
-                    res2["latency_ms"] = int((time.perf_counter() - t_retry) * 1000)
-                    usage = res2.get("usage") or res2.get("token_usage")
-                    if rt and usage:
-                        update_llm_tokens(
-                            rt,
-                            usage.get("prompt_tokens", 0),
-                            usage.get("completion_tokens", 0),
-                            model=model,
-                            provider=provider,
-                        )
-                return res2
-            if status != 200:
-                return {
-                    "content": "",
-                    "tool_calls": [],
-                    "used_native_tools": use_native,
-                    "provider": provider,
-                    "model": model,
-                    "latency_ms": int((time.perf_counter() - t_call) * 1000),
-                    "error": res.get("error") or f"HTTP {status}",
-                }
-            if isinstance(res, dict):
-                res["latency_ms"] = int((time.perf_counter() - t_call) * 1000)
-                usage = res.get("usage") or res.get("token_usage")
-                if rt and usage:
-                    update_llm_tokens(
-                        rt,
-                        usage.get("prompt_tokens", 0),
-                        usage.get("completion_tokens", 0),
-                        model=model,
-                        provider=provider,
-                    )
-            return res
+        for cand_idx, target in enumerate(candidates):
+            provider = target["provider"]
+            model = target["model"]
+            kind = target["kind"]
+            base_url = target["base_url"]
+            model_key = f"{kind}:{provider}:{base_url}:{model}"
+            use_native = bool(allow_native_tools and tools and model_key not in _NO_NATIVE_TOOLS_MODELS)
+            has_next = cand_idx < len(candidates) - 1
+            last_provider, last_model, last_native = provider, model, use_native
+
+            max_tries = 2 if kind in ("groq", "omnikey") else 1
+            for attempt_idx in range(max_tries):
+                # Trace the LLM call with LangSmith
+                with trace_llm_call(provider, model, role) as rt:
+                    t_call = time.perf_counter()
+                    status, res, wait_s = await _attempt(target, use_native)
+                    if status in (400, 404, 422, 501) and use_native:
+                        _NO_NATIVE_TOOLS_MODELS.add(model_key)
+                        t_retry = time.perf_counter()
+                        status2, res2, wait_s2 = await _attempt(target, False)
+                        if status2 == 200 and isinstance(res2, dict):
+                            res2["latency_ms"] = int((time.perf_counter() - t_retry) * 1000)
+                            usage = res2.get("usage") or res2.get("token_usage")
+                            if rt and usage:
+                                update_llm_tokens(
+                                    rt,
+                                    usage.get("prompt_tokens", 0),
+                                    usage.get("completion_tokens", 0),
+                                    model=model,
+                                    provider=provider,
+                                )
+                            return res2
+                        status, res, wait_s = status2, res2, wait_s2
+                        use_native = False
+                        last_native = False
+
+                    if status == 200 and isinstance(res, dict):
+                        res["latency_ms"] = int((time.perf_counter() - t_call) * 1000)
+                        usage = res.get("usage") or res.get("token_usage")
+                        if rt and usage:
+                            update_llm_tokens(
+                                rt,
+                                usage.get("prompt_tokens", 0),
+                                usage.get("completion_tokens", 0),
+                                model=model,
+                                provider=provider,
+                            )
+                        return res
+
+                    last_error = res.get("error") or f"HTTP {status}"
+                    if _is_retryable_status(status):
+                        if attempt_idx + 1 < max_tries and wait_s is not None and wait_s <= 6.0:
+                            await asyncio.sleep(wait_s)
+                            continue
+                        if has_next:
+                            break
+                    elif status == 404 and has_next:
+                        break
+                    return {
+                        "content": "",
+                        "tool_calls": [],
+                        "used_native_tools": use_native,
+                        "provider": provider,
+                        "model": model,
+                        "latency_ms": int((time.perf_counter() - t_call) * 1000),
+                        "error": last_error,
+                    }
+
+        return {
+            "content": "",
+            "tool_calls": [],
+            "used_native_tools": last_native,
+            "provider": last_provider,
+            "model": last_model,
+            "error": last_error,
+        }
     except Exception as exc:
-        return {"content": "", "tool_calls": [], "used_native_tools": use_native, "error": f"{provider} error: {exc}"}
+        return {"content": "", "tool_calls": [], "used_native_tools": last_native, "error": f"{last_provider} error: {exc}"}
