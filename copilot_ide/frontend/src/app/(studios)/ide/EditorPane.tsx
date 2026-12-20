@@ -1,5 +1,5 @@
 "use client";
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Icons } from '../../components/ui/Icons';
 import { getFileIcon } from './FileTree';
 import { CodeEditor } from './CodeEditor';
@@ -17,15 +17,23 @@ export function EditorPane() {
     currentProjectName,
     currentProjectPath,
     editorContent,
+    editorPrefs,
+    updateEditorPrefs,
     editorStates,
     finishReview,
     gitBranch,
     handleCloseTab,
+    handleCloseOtherTabs,
+    handleCloseTabsToRight,
+    handleCloseSavedTabs,
+    handleCloseAllTabs,
     handleCursorChange,
     handleEditorChange,
+    handleOpenDroppedFiles,
     handleOpenFile,
     handleOpenProject,
     handleSaveFile,
+    handleSaveAllFiles,
     isDirty,
     isGitHubWorkspace,
     lastAppliedNotice,
@@ -45,16 +53,79 @@ export function EditorPane() {
     setIsDirty,
     setLastAppliedNotice,
     setProjectPathInput,
+    setSelectionInfo,
     setShowGitHubModal,
     setShowOpenProjectModal,
     violationMarkers,
   } = useIde();
 
+  const [tabMenu, setTabMenu] = useState<{ path: string; x: number; y: number } | null>(null);
+  const [draggingFile, setDraggingFile] = useState(false);
+  const [copiedPath, setCopiedPath] = useState(false);
+
+  useEffect(() => {
+    if (!tabMenu) return;
+    const close = () => setTabMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close();
+    };
+    window.addEventListener('click', close);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('click', close);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [tabMenu]);
+
+  const dirtyCount = openTabs.filter(t => t.content !== t.original).length;
+
+  const openFileModal = () => {
+    window.dispatchEvent(new CustomEvent('archon:workspace-modal-tab', { detail: { tab: 'file' } }));
+    setShowOpenProjectModal(true);
+  };
+
+  const dispatchEditorAction = (action: 'find' | 'gotoLine' | 'foldAll' | 'unfoldAll') => {
+    window.dispatchEvent(new CustomEvent('archon:editor-action', { detail: { action } }));
+  };
+
+  const copyPath = (path: string) => {
+    try {
+      void navigator.clipboard.writeText(path);
+      setCopiedPath(true);
+      setTimeout(() => setCopiedPath(false), 1200);
+    } catch {}
+  };
+
   return (
     <>
       {/* ── 3. Central Code Editor Panel (Flex-1) ────────────────── */}
-      <div className="flex-1 min-w-0 isolate flex flex-col bg-canvas overflow-hidden">
-        
+      <div
+        className="flex-1 min-w-0 isolate flex flex-col bg-canvas overflow-hidden relative"
+        onDragOver={(e) => {
+          if (e.dataTransfer.types.includes('Files')) {
+            e.preventDefault();
+            setDraggingFile(true);
+          }
+        }}
+        onDragLeave={(e) => {
+          if (e.currentTarget === e.target) setDraggingFile(false);
+        }}
+        onDrop={(e) => {
+          setDraggingFile(false);
+          if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+            e.preventDefault();
+            void handleOpenDroppedFiles(e.dataTransfer.files);
+          }
+        }}
+      >
+        {draggingFile && (
+          <div className="absolute inset-0 z-50 pointer-events-none bg-accent/10 border-2 border-dashed border-accent flex items-center justify-center">
+            <div className="px-4 py-2 rounded-panel bg-surface border border-accent text-sm font-mono text-accent-fg shadow-raised">
+              Drop file(s) to open in editor
+            </div>
+          </div>
+        )}
+
         {/* Tab Bar */}
         <div className="flex items-center bg-canvas border-b border-line-subtle overflow-x-auto custom-scrollbar flex-shrink-0 h-[38px] select-none">
           {openTabs.map(tab => {
@@ -68,7 +139,18 @@ export function EditorPane() {
                   setEditorContent(tab.content);
                   setIsDirty(dirty);
                 }}
-                className={`flex items-center gap-2 px-3.5 h-full border-r border-line-subtle cursor-pointer text-sm font-mono transition-colors relative group ${
+                onAuxClick={(e) => {
+                  if (e.button === 1) {
+                    e.preventDefault();
+                    handleCloseTab(tab.path);
+                  }
+                }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setTabMenu({ path: tab.path, x: e.clientX, y: e.clientY });
+                }}
+                title={`${tab.path} (middle-click to close, right-click for options)`}
+                className={`flex items-center gap-2 px-3.5 h-full border-r border-line-subtle cursor-pointer text-sm font-mono transition-colors relative group flex-shrink-0 ${
                   isActive
                     ? 'bg-surface text-fg border-t-2 border-t-accent'
                     : 'text-fg-subtle hover:bg-surface hover:text-fg-muted'
@@ -76,6 +158,11 @@ export function EditorPane() {
               >
                 {getFileIcon(tab.name)}
                 <span className="truncate max-w-[140px]">{tab.name}</span>
+                {tab.source === 'local' && (
+                  <span className="text-[9px] uppercase px-1 rounded bg-raised border border-line text-fg-subtle">
+                    local
+                  </span>
+                )}
                 {dirty && <span className="w-2 h-2 rounded-full bg-accent ml-1" title="Unsaved changes" />}
                 <button aria-label={`Close ${tab.name}`}
                   onClick={(e) => handleCloseTab(tab.path, e)}
@@ -88,10 +175,72 @@ export function EditorPane() {
           })}
           {openTabs.length === 0 && (
             <div className="px-4 text-xs font-mono text-fg-subtle italic">
-              Select a file from the explorer to open in editor
+              Select a file from the explorer, or click + to open a file
             </div>
           )}
+          <button
+            type="button"
+            onClick={openFileModal}
+            title="Open file (Ctrl+O)"
+            aria-label="Open file (Ctrl+O)"
+            className="px-2.5 h-full text-fg-subtle hover:text-fg hover:bg-surface transition-colors flex items-center justify-center flex-shrink-0 cursor-pointer"
+          >
+            +
+          </button>
         </div>
+
+        {/* Tab Right-Click Context Menu */}
+        {tabMenu && (
+          <div
+            style={{ top: tabMenu.y, left: tabMenu.x }}
+            onClick={(e) => e.stopPropagation()}
+            className="fixed z-50 w-48 rounded-panel border border-line-strong bg-surface shadow-raised py-1 text-xs"
+          >
+            <button
+              type="button"
+              onClick={() => { handleCloseTab(tabMenu.path); setTabMenu(null); }}
+              className="w-full px-3 py-1.5 text-left text-fg-soft hover:bg-raised hover:text-fg cursor-pointer"
+            >
+              Close
+            </button>
+            <button
+              type="button"
+              onClick={() => { handleCloseOtherTabs(tabMenu.path); setTabMenu(null); }}
+              className="w-full px-3 py-1.5 text-left text-fg-soft hover:bg-raised hover:text-fg cursor-pointer"
+            >
+              Close Others
+            </button>
+            <button
+              type="button"
+              onClick={() => { handleCloseTabsToRight(tabMenu.path); setTabMenu(null); }}
+              className="w-full px-3 py-1.5 text-left text-fg-soft hover:bg-raised hover:text-fg cursor-pointer"
+            >
+              Close to the Right
+            </button>
+            <button
+              type="button"
+              onClick={() => { handleCloseSavedTabs(); setTabMenu(null); }}
+              className="w-full px-3 py-1.5 text-left text-fg-soft hover:bg-raised hover:text-fg cursor-pointer"
+            >
+              Close Saved
+            </button>
+            <button
+              type="button"
+              onClick={() => { handleCloseAllTabs(); setTabMenu(null); }}
+              className="w-full px-3 py-1.5 text-left text-fg-soft hover:bg-raised hover:text-fg cursor-pointer"
+            >
+              Close All
+            </button>
+            <div className="my-1 border-t border-line-subtle" />
+            <button
+              type="button"
+              onClick={() => { copyPath(tabMenu.path); setTabMenu(null); }}
+              className="w-full px-3 py-1.5 text-left text-fg-soft hover:bg-raised hover:text-fg cursor-pointer"
+            >
+              Copy Path
+            </button>
+          </div>
+        )}
 
         {/* Archon Agent Auto-Apply Notification Bar */}
         {lastAppliedNotice && (
@@ -103,7 +252,7 @@ export function EditorPane() {
 
             <div className="flex items-center gap-2">
               <button
-                onClick={handleSaveFile}
+                onClick={() => void handleSaveFile()}
                 className="bg-success/20 hover:bg-success/35 text-success px-2 py-0.5 rounded-control border border-success/40 text-xs cursor-pointer font-semibold"
               >
                 Save (Ctrl+S)
@@ -115,29 +264,82 @@ export function EditorPane() {
 
         {/* Breadcrumbs & Quick Toolbar */}
         {activeTab && (
-          <div className="flex justify-between items-center px-4 py-1.5 bg-surface border-b border-line-subtle text-xs font-mono text-fg-subtle select-none">
-            <div className="flex items-center gap-1.5 truncate">
-              <span className="text-accent">{currentProjectName}</span>
-              {activeTab.path.split('/').map((seg, i, arr) => (
+          <div className="flex justify-between items-center gap-2 px-4 py-1.5 bg-surface border-b border-line-subtle text-xs font-mono text-fg-subtle select-none">
+            <div className="flex items-center gap-1.5 truncate min-w-0">
+              <span className="text-accent">{activeTab.source === 'local' ? 'Local' : currentProjectName}</span>
+              {activeTab.path.replace(/^local:\/\//, '').split('/').map((seg, i, arr) => (
                 <React.Fragment key={i}>
                   <span>›</span>
                   <span className={i === arr.length - 1 ? 'text-fg font-medium' : ''}>{seg}</span>
                 </React.Fragment>
               ))}
+              <button
+                type="button"
+                onClick={() => copyPath(activeTab.path)}
+                title="Copy file path"
+                aria-label="Copy file path"
+                className="ml-1 px-1 py-0.5 rounded hover:bg-overlay text-fg-subtle hover:text-fg cursor-pointer text-[10px]"
+              >
+                {copiedPath ? '✓' : '⧉'}
+              </button>
             </div>
-            <div className="flex items-center gap-2.5 flex-shrink-0">
+            <div className="flex items-center gap-1.5 flex-shrink-0">
               {saveStatus && (
-                <span className="text-xs text-success font-mono font-medium">
+                <span className="text-xs text-success font-mono font-medium mr-1">
                   {saveStatus}
                 </span>
               )}
               {isDirty && (
-                <span className="text-xs text-warning font-mono flex items-center gap-1">
+                <span className="text-xs text-warning font-mono flex items-center gap-1 mr-1">
                   ● Unsaved
                 </span>
               )}
               <button
-                onClick={handleSaveFile}
+                type="button"
+                onClick={() => dispatchEditorAction('find')}
+                title="Find & Replace in file (Ctrl+F)"
+                className="bg-raised hover:bg-overlay text-fg-muted hover:text-fg px-2 py-1 rounded-control text-[11px] font-mono transition-colors border border-line cursor-pointer"
+              >
+                Find
+              </button>
+              <button
+                type="button"
+                onClick={() => updateEditorPrefs(p => ({ ...p, wordWrap: !p.wordWrap }))}
+                title="Toggle Word Wrap (Alt+Z)"
+                aria-pressed={editorPrefs.wordWrap}
+                className={`px-2 py-1 rounded-control text-[11px] font-mono transition-colors border cursor-pointer ${
+                  editorPrefs.wordWrap
+                    ? 'bg-selected border-accent/60 text-accent-fg'
+                    : 'bg-raised hover:bg-overlay border-line text-fg-muted hover:text-fg'
+                }`}
+              >
+                Wrap
+              </button>
+              <button
+                type="button"
+                onClick={() => updateEditorPrefs(p => ({ ...p, autoSave: !p.autoSave }))}
+                title="Toggle Auto Save (saves workspace files 1.2s after typing)"
+                aria-pressed={editorPrefs.autoSave}
+                className={`px-2 py-1 rounded-control text-[11px] font-mono transition-colors border cursor-pointer hidden sm:inline-flex ${
+                  editorPrefs.autoSave
+                    ? 'bg-success/15 border-success/50 text-success'
+                    : 'bg-raised hover:bg-overlay border-line text-fg-muted hover:text-fg'
+                }`}
+              >
+                Auto
+              </button>
+              {dirtyCount > 1 && (
+                <button
+                  type="button"
+                  onClick={() => void handleSaveAllFiles()}
+                  title={`Save all ${dirtyCount} unsaved files`}
+                  className="bg-raised hover:bg-overlay text-warning border border-warning/40 px-2 py-1 rounded-control text-[11px] font-mono transition-colors cursor-pointer"
+                >
+                  Save All ({dirtyCount})
+                </button>
+              )}
+              <button
+                onClick={() => void handleSaveFile()}
                 title="Save (Ctrl+S)"
                 className="bg-raised hover:bg-overlay text-fg-muted hover:text-fg px-2.5 py-1 rounded-control text-xs font-mono transition-colors border border-line cursor-pointer flex items-center gap-1.5"
               >
@@ -195,9 +397,12 @@ export function EditorPane() {
                   path={activeTab.path}
                   value={editorContent}
                   states={editorStates}
+                  prefs={editorPrefs}
                   onChange={handleEditorChange}
                   onCursor={handleCursorChange}
-                  onSave={handleSaveFile}
+                  onSelectionChange={(chars, count) => setSelectionInfo({ chars, count })}
+                  onSave={() => void handleSaveFile()}
+                  onToggleWordWrap={() => updateEditorPrefs(p => ({ ...p, wordWrap: !p.wordWrap }))}
                   revealLine={pendingReveal && pathHits(activeTab.path, pendingReveal.path) ? pendingReveal.line : undefined}
                   onRevealed={() => setPendingReveal(null)}
                   violationMarkers={violationMarkers}
@@ -209,18 +414,26 @@ export function EditorPane() {
           /* No project yet: offer the ways to open one */
           <div className="flex-1 flex flex-col items-center justify-center text-center p-6 bg-canvas select-none overflow-y-auto custom-scrollbar">
             <h3 className="text-lg font-semibold text-fg mb-1">No folder open</h3>
-            <p className="text-sm text-fg-muted mb-5">Open a folder or a GitHub repository to start.</p>
+            <p className="text-sm text-fg-muted mb-5">Open a folder, pick a file, or clone a GitHub repository to start.</p>
 
             <div className="flex flex-wrap items-center justify-center gap-3">
               <button
                 onClick={() => {
                   setProjectPathInput('');
+                  window.dispatchEvent(new CustomEvent('archon:workspace-modal-tab', { detail: { tab: 'open' } }));
                   setShowOpenProjectModal(true);
                 }}
                 className="bg-fg-strong hover:bg-fg text-canvas px-4 py-2 rounded-control text-sm transition-all cursor-pointer font-semibold flex items-center gap-2"
               >
                 <Icons.FolderClosed />
                 <span>Open folder</span>
+              </button>
+              <button
+                onClick={openFileModal}
+                className="bg-raised hover:bg-overlay text-fg-soft border border-line hover:border-accent/40 px-4 py-2 rounded-control text-sm transition-all cursor-pointer font-medium flex items-center gap-2"
+              >
+                <Icons.FileCode />
+                <span>Open file</span>
               </button>
               <button
                 onClick={() => setShowGitHubModal(true)}
@@ -291,6 +504,12 @@ export function EditorPane() {
                   New scaffold
                 </button>
                 <button
+                  onClick={openFileModal}
+                  className="text-fg-muted hover:text-fg-strong transition-colors cursor-pointer"
+                >
+                  Open file
+                </button>
+                <button
                   onClick={() => {
                     window.dispatchEvent(new CustomEvent('archon:workspace-modal-tab', { detail: { tab: 'open' } }));
                     setShowOpenProjectModal(true);
@@ -320,7 +539,11 @@ export function EditorPane() {
               </div>
 
               <div className="pt-2 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-[11px] font-mono text-fg-subtle">
+                <span>Ctrl+O Open file</span>
                 <span>Ctrl+P Quick open</span>
+                <span>Ctrl+Shift+F Search</span>
+                <span>Ctrl+B Sidebar</span>
+                <span>Alt+Z Wrap</span>
                 <span>Ctrl+` Terminal</span>
                 <span>Ctrl+K Commands</span>
               </div>

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -166,28 +167,126 @@ def resolve_folder_path(name: str):
 
 @router.get("/browse-directory")
 def browse_directory(path: Optional[str] = None):
-    """List subdirectories to allow visual folder selection."""
+    """List subdirectories and files to allow visual folder/file selection."""
     target = normalize_workspace_path(path) if path else get_active_workspace_root()
     if not target.exists() or not target.is_dir():
         target = WORKSPACE_ROOT
 
     subdirs = []
+    files = []
     try:
         for entry in os.scandir(str(target)):
-            if entry.is_dir() and not entry.name.startswith("."):
+            if entry.is_dir(follow_symlinks=False) and not entry.name.startswith("."):
                 subdirs.append({
                     "name": entry.name,
                     "path": str(entry.path).replace("\\", "/"),
+                })
+            elif entry.is_file(follow_symlinks=False):
+                if (
+                    entry.name.startswith(".")
+                    or entry.name in _HIDDEN_SECRET_FILES
+                    or entry.name.endswith(_HIDDEN_SUFFIXES)
+                ):
+                    continue
+                files.append({
+                    "name": entry.name,
+                    "path": str(entry.path).replace("\\", "/"),
+                    "extension": Path(entry.name).suffix.lower().lstrip("."),
                 })
     except Exception:
         pass
 
     subdirs.sort(key=lambda x: x["name"].lower())
+    files.sort(key=lambda x: x["name"].lower())
     parent_path = str(target.parent).replace("\\", "/") if target.parent != target else None
     return {
         "current_path": str(target).replace("\\", "/"),
         "parent_path": parent_path,
         "directories": subdirs,
+        "files": files,
+    }
+
+
+@router.get("/search")
+def search_workspace_files(
+    q: str,
+    case_sensitive: bool = False,
+    regex: bool = False,
+    max_results: int = 200,
+):
+    """Full-text or regex search across the active workspace (VS Code Ctrl+Shift+F)."""
+    limit = max(1, min(int(max_results), 500))
+    if not q or not q.strip():
+        return {"query": q, "total_matches": 0, "truncated": False, "results": []}
+
+    pattern = None
+    needle = q if case_sensitive else q.lower()
+    if regex:
+        flags = 0 if case_sensitive else re.IGNORECASE
+        try:
+            pattern = re.compile(q, flags)
+        except re.error as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid regular expression: {exc}")
+
+    active_root = get_active_workspace_root()
+    results: List[Dict[str, Any]] = []
+    truncated = False
+    max_file_bytes = 512 * 1024
+
+    try:
+        for root, dirs, filenames in os.walk(active_root):
+            dirs[:] = sorted(d for d in dirs if d not in IGNORED_DIRS and not d.startswith("."))
+            for fn in sorted(filenames):
+                if fn in _HIDDEN_SECRET_FILES or fn.endswith(_HIDDEN_SUFFIXES):
+                    continue
+                full_path = Path(root) / fn
+                try:
+                    stat = full_path.stat()
+                    if stat.st_size > max_file_bytes:
+                        continue
+                    with open(full_path, "rb") as fb:
+                        head = fb.read(2048)
+                    if b"\x00" in head:
+                        continue
+                    text = full_path.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    continue
+
+                rel_path = str(full_path.relative_to(active_root)).replace("\\", "/")
+                for line_no, line_text in enumerate(text.splitlines(), start=1):
+                    col: Optional[int] = None
+                    if pattern is not None:
+                        m = pattern.search(line_text)
+                        if m is not None:
+                            col = m.start() + 1
+                    else:
+                        hay = line_text if case_sensitive else line_text.lower()
+                        idx = hay.find(needle)
+                        if idx >= 0:
+                            col = idx + 1
+                    if col is not None:
+                        results.append({
+                            "path": rel_path,
+                            "name": fn,
+                            "line": line_no,
+                            "col": col,
+                            "preview": line_text[:240],
+                        })
+                        if len(results) >= limit:
+                            truncated = True
+                            break
+                if truncated:
+                    break
+            if truncated:
+                break
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+    return {
+        "query": q,
+        "total_matches": len(results),
+        "truncated": truncated,
+        "results": results,
     }
 
 

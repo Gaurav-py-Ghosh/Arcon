@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Icons, Glyph } from '../../components/ui/Icons';
 import { FileTree, InlineNameInput, type InlineNameEdit, type TreeNode, type TreeProblemFlag } from './FileTree';
 import { useIde } from './IdeContext';
+import { API_BASE } from '@/lib/api';
 import { ResizeHandle, usePanelSize } from '../../components/ui/ResizeHandle';
 import { ErrorState, Skeleton } from '../../components/ui/StateViews';
 import type { PendingHealPatch } from './types';
@@ -85,6 +86,23 @@ export function Sidebar() {
     setShowIndexDrawer,
     setShowKnowledgeGraph,
     setShowOpenProjectModal,
+    setPendingReveal,
+    sidebarVisible,
+    setSidebarVisible,
+    searchQuery,
+    setSearchQuery,
+    searchCaseSensitive,
+    setSearchCaseSensitive,
+    searchRegex,
+    setSearchRegex,
+    searchResults,
+    setSearchResults,
+    searchTruncated,
+    setSearchTruncated,
+    searchError,
+    setSearchError,
+    searchingWorkspace,
+    setSearchingWorkspace,
     workspaceTree,
     violationMarkers,
     pendingHealPatches,
@@ -171,6 +189,74 @@ export function Sidebar() {
   const panel = usePanelSize('ide.sidebar', { initial: 260, min: 180, max: 560 });
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  const runWorkspaceSearch = useCallback(async (q: string, caseSensitive: boolean, isRegex: boolean) => {
+    const trimmed = q.trim();
+    if (!trimmed) {
+      setSearchResults([]);
+      setSearchTruncated(false);
+      setSearchError('');
+      return;
+    }
+    setSearchingWorkspace(true);
+    setSearchError('');
+    try {
+      const params = new URLSearchParams({
+        q,
+        case_sensitive: String(caseSensitive),
+        regex: String(isRegex),
+        max_results: '200',
+      });
+      const res = await fetch(`${API_BASE}/api/workspace/search?${params.toString()}`);
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        setSearchError(err.detail || `Search failed (${res.status})`);
+        setSearchResults([]);
+        setSearchTruncated(false);
+        return;
+      }
+      const data = await res.json();
+      setSearchResults(Array.isArray(data.results) ? data.results : []);
+      setSearchTruncated(Boolean(data.truncated));
+    } catch {
+      setSearchError('Search service unreachable.');
+      setSearchResults([]);
+      setSearchTruncated(false);
+    } finally {
+      setSearchingWorkspace(false);
+    }
+  }, [setSearchError, setSearchResults, setSearchTruncated, setSearchingWorkspace]);
+
+  useEffect(() => {
+    if (activeActivity !== 'search' || !sidebarVisible) return;
+    if (!searchQuery.trim()) {
+      setSearchResults([]);
+      setSearchTruncated(false);
+      setSearchError('');
+      return;
+    }
+    const timer = setTimeout(() => {
+      void runWorkspaceSearch(searchQuery, searchCaseSensitive, searchRegex);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [activeActivity, sidebarVisible, searchQuery, searchCaseSensitive, searchRegex, runWorkspaceSearch, setSearchError, setSearchResults, setSearchTruncated]);
+
+  useEffect(() => {
+    if (activeActivity === 'search' && sidebarVisible) {
+      setTimeout(() => searchInputRef.current?.focus(), 20);
+    }
+  }, [activeActivity, sidebarVisible]);
+
+  const groupedSearchResults = useMemo(() => {
+    const groups = new Map<string, typeof searchResults>();
+    for (const item of searchResults) {
+      const list = groups.get(item.path) ?? [];
+      list.push(item);
+      groups.set(item.path, list);
+    }
+    return Array.from(groups.entries());
+  }, [searchResults]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -199,10 +285,17 @@ export function Sidebar() {
             <img src="/aionlabs.svg" alt="Archon" className="w-full h-full object-contain" />
           </div>
           <button
-            onClick={() => setActiveActivity('explorer')}
-            title="File Explorer (Ctrl+Shift+E)" aria-label="File Explorer (Ctrl+Shift+E)"
+            onClick={() => {
+              if (activeActivity === 'explorer') {
+                setSidebarVisible(!sidebarVisible);
+              } else {
+                setActiveActivity('explorer');
+                setSidebarVisible(true);
+              }
+            }}
+            title="File Explorer (Ctrl+Shift+E / Ctrl+B)" aria-label="File Explorer (Ctrl+Shift+E / Ctrl+B)"
             className={`w-8 h-8 rounded-control flex items-center justify-center transition-all cursor-pointer ${
-              activeActivity === 'explorer'
+              activeActivity === 'explorer' && sidebarVisible
                 ? 'bg-raised text-accent-fg border border-accent/30 shadow-[0_0_12px_rgba(59,130,246,0.15)]'
                 : 'text-fg-subtle hover:text-fg-soft hover:bg-surface'
             }`}
@@ -210,10 +303,17 @@ export function Sidebar() {
             <Icons.Explorer />
           </button>
           <button
-            onClick={() => setActiveActivity('search')}
+            onClick={() => {
+              if (activeActivity === 'search') {
+                setSidebarVisible(!sidebarVisible);
+              } else {
+                setActiveActivity('search');
+                setSidebarVisible(true);
+              }
+            }}
             title="Search Workspace (Ctrl+Shift+F)" aria-label="Search Workspace (Ctrl+Shift+F)"
             className={`w-8 h-8 rounded-control flex items-center justify-center transition-all cursor-pointer ${
-              activeActivity === 'search'
+              activeActivity === 'search' && sidebarVisible
                 ? 'bg-raised text-accent-fg border border-accent/30'
                 : 'text-fg-subtle hover:text-fg-soft hover:bg-surface'
             }`}
@@ -254,6 +354,8 @@ export function Sidebar() {
 
 
       {/* ── 2. Sidebar (Explorer / Search, resizable) ──────────────── */}
+      {sidebarVisible && (
+      <>
       <div style={{ width: panel.size }} className="bg-surface border-r border-line-subtle flex flex-col flex-shrink-0 overflow-hidden select-none">
         {/* Project Title Bar & Clean Explorer Toolbar */}
         <div className="px-3 py-2 border-b border-line-subtle flex justify-between items-center bg-canvas">
@@ -323,6 +425,22 @@ export function Sidebar() {
                   >
                     <Icons.FolderClosed />
                     <span>Open Folder…</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      window.dispatchEvent(new CustomEvent('archon:workspace-modal-tab', { detail: { tab: 'file' } }));
+                      setShowOpenProjectModal(true);
+                    }}
+                    className="w-full px-3 py-1.5 text-left text-fg-soft hover:bg-raised hover:text-fg flex items-center justify-between gap-2 cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Icons.FileCode />
+                      <span>Open File…</span>
+                    </span>
+                    <kbd className="text-[10px] font-mono text-fg-subtle">Ctrl+O</kbd>
                   </button>
                   <button
                     type="button"
@@ -405,8 +523,8 @@ export function Sidebar() {
           </div>
         </div>
 
-        {/* Quick Open Folder / GitHub Repo / Demo Bar */}
-        <div className="px-2 pt-2 pb-1 flex items-center gap-1.5">
+        {/* Quick Open Folder / File / GitHub Repo / Demo Bar */}
+        <div className="px-2 pt-2 pb-1 flex items-center gap-1">
           <button
             type="button"
             onClick={() => {
@@ -414,32 +532,136 @@ export function Sidebar() {
               window.dispatchEvent(new CustomEvent('archon:workspace-modal-tab', { detail: { tab: 'open' } }));
               setShowOpenProjectModal(true);
             }}
-            title="Open or switch local workspace folder"
-            className="flex-1 inline-flex items-center justify-center gap-1 px-2 py-1 rounded-control bg-canvas hover:bg-raised border border-line text-[11px] font-medium text-fg-soft hover:text-fg transition-colors cursor-pointer"
+            title="Open or switch workspace folder"
+            className="flex-1 inline-flex items-center justify-center gap-1 px-1.5 py-1 rounded-control bg-canvas hover:bg-raised border border-line text-[11px] font-medium text-fg-soft hover:text-fg transition-colors cursor-pointer"
           >
             <Icons.FolderClosed />
-            <span>Open</span>
+            <span>Folder</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              window.dispatchEvent(new CustomEvent('archon:workspace-modal-tab', { detail: { tab: 'file' } }));
+              setShowOpenProjectModal(true);
+            }}
+            title="Open a file from your computer or workspace (Ctrl+O)"
+            className="flex-1 inline-flex items-center justify-center gap-1 px-1.5 py-1 rounded-control bg-canvas hover:bg-raised border border-line text-[11px] font-medium text-fg-soft hover:text-fg transition-colors cursor-pointer"
+          >
+            <Icons.FileCode />
+            <span>File</span>
           </button>
           <button
             type="button"
             onClick={() => setShowGitHubModal(true)}
             title="Clone or open a GitHub repository"
-            className="flex-1 inline-flex items-center justify-center gap-1 px-2 py-1 rounded-control bg-canvas hover:bg-raised border border-line text-[11px] font-medium text-fg-soft hover:text-fg transition-colors cursor-pointer"
+            className="inline-flex items-center justify-center px-1.5 py-1 rounded-control bg-canvas hover:bg-raised border border-line text-[11px] font-medium text-fg-soft hover:text-fg transition-colors cursor-pointer"
           >
             <Icons.GitHub />
-            <span>GitHub</span>
           </button>
           <button
             type="button"
             onClick={() => handleOpenProject('test_codebases/ecommerce_platform', false)}
             title="Open Ecommerce Platform demo codebase (test_codebases/ecommerce_platform)"
-            className="inline-flex items-center justify-center gap-1 px-2 py-1 rounded-control bg-canvas hover:bg-raised border border-line hover:border-accent/50 text-[11px] font-medium text-accent-fg transition-colors cursor-pointer"
+            className="inline-flex items-center justify-center px-1.5 py-1 rounded-control bg-canvas hover:bg-raised border border-line hover:border-accent/50 text-[11px] font-medium text-accent-fg transition-colors cursor-pointer"
           >
             <Icons.Sparkles />
-            <span>Demo</span>
           </button>
         </div>
 
+        {activeActivity === 'search' ? (
+          <div className="flex-1 flex flex-col min-h-0">
+            <div className="p-2 border-b border-line-subtle/60 space-y-1.5">
+              <div className="flex items-center gap-1 bg-canvas border border-line focus-within:border-accent/60 rounded-control px-2 py-1">
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      void runWorkspaceSearch(searchQuery, searchCaseSensitive, searchRegex);
+                    }
+                  }}
+                  placeholder="Search in workspace…"
+                  className="flex-1 min-w-0 bg-transparent text-xs font-mono text-fg-soft focus:outline-none placeholder-fg-subtle"
+                />
+                <button
+                  type="button"
+                  onClick={() => setSearchCaseSensitive(v => !v)}
+                  title="Match Case"
+                  aria-pressed={searchCaseSensitive}
+                  className={`px-1 py-0.5 rounded text-[10px] font-mono cursor-pointer border ${
+                    searchCaseSensitive
+                      ? 'bg-selected border-accent/60 text-accent-fg'
+                      : 'border-transparent text-fg-subtle hover:text-fg'
+                  }`}
+                >
+                  Aa
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSearchRegex(v => !v)}
+                  title="Use Regular Expression"
+                  aria-pressed={searchRegex}
+                  className={`px-1 py-0.5 rounded text-[10px] font-mono cursor-pointer border ${
+                    searchRegex
+                      ? 'bg-selected border-accent/60 text-accent-fg'
+                      : 'border-transparent text-fg-subtle hover:text-fg'
+                  }`}
+                >
+                  .*
+                </button>
+              </div>
+              {searchQuery.trim() && (
+                <div className="text-[11px] font-mono text-fg-subtle flex items-center justify-between px-0.5">
+                  <span>
+                    {searchingWorkspace
+                      ? 'Searching…'
+                      : `${searchResults.length}${searchTruncated ? '+' : ''} result${searchResults.length === 1 ? '' : 's'} in ${groupedSearchResults.length} file${groupedSearchResults.length === 1 ? '' : 's'}`}
+                  </span>
+                </div>
+              )}
+              {searchError && (
+                <div className="text-[11px] font-mono text-danger-fg px-0.5">{searchError}</div>
+              )}
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-1.5 custom-scrollbar space-y-2">
+              {!searchQuery.trim() ? (
+                <div className="p-3 text-xs text-fg-muted">
+                  Type to search across all files in this workspace.
+                </div>
+              ) : !searchingWorkspace && groupedSearchResults.length === 0 && !searchError ? (
+                <div className="p-3 text-xs text-fg-muted">No matches found.</div>
+              ) : (
+                groupedSearchResults.map(([filePath, matches]) => (
+                  <div key={filePath} className="space-y-0.5">
+                    <div className="px-1.5 py-0.5 text-[11px] font-mono text-fg flex items-center justify-between gap-2">
+                      <span className="truncate font-semibold" title={filePath}>{filePath}</span>
+                      <span className="text-[10px] text-fg-subtle bg-raised px-1.5 rounded-full flex-shrink-0">{matches.length}</span>
+                    </div>
+                    {matches.map((m, idx) => (
+                      <button
+                        key={`${filePath}-${m.line}-${idx}`}
+                        type="button"
+                        onClick={() => {
+                          void handleOpenFile(m.path).then(opened => {
+                            if (opened) setPendingReveal({ path: opened, line: m.line });
+                          });
+                        }}
+                        className="w-full text-left px-2 py-1 rounded-control hover:bg-raised flex items-start gap-2 text-[11px] font-mono text-fg-muted hover:text-fg transition-colors cursor-pointer"
+                      >
+                        <span className="text-accent-fg flex-shrink-0">L{m.line}</span>
+                        <span className="truncate">{m.preview.trim() || '(empty line)'}</span>
+                      </button>
+                    ))}
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        ) : (
+        <>
         {/* Quick Filter Input */}
         <div className="p-2 border-b border-line-subtle/60">
           <input
@@ -504,6 +726,15 @@ export function Sidebar() {
                       Open folder
                     </button>
                     <button
+                      onClick={() => {
+                        window.dispatchEvent(new CustomEvent('archon:workspace-modal-tab', { detail: { tab: 'file' } }));
+                        setShowOpenProjectModal(true);
+                      }}
+                      className="px-2.5 py-1 rounded-control border border-line text-fg-soft hover:bg-raised cursor-pointer"
+                    >
+                      Open file
+                    </button>
+                    <button
                       onClick={() => handleOpenProject('test_codebases/ecommerce_platform', false)}
                       className="px-2.5 py-1 rounded-control border border-accent/40 text-accent-fg hover:bg-raised cursor-pointer"
                     >
@@ -515,6 +746,8 @@ export function Sidebar() {
             </div>
           )}
         </div>
+        </>
+        )}
       </div>
       <ResizeHandle
         edge="right"
@@ -525,6 +758,8 @@ export function Sidebar() {
         onResize={panel.setSize}
         onReset={panel.reset}
       />
+      </>
+      )}
 
     </>
   );

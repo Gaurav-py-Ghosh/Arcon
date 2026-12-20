@@ -25,9 +25,15 @@ const CLOUD_PROVIDERS: Array<{
 /* -- Open project, Models & API keys, and quick-open dialogs - */
 export function IdeDialogs() {
   const folderInputRef = useRef<HTMLInputElement | null>(null);
-  const [workspaceTab, setWorkspaceTab] = useState<'open' | 'scaffold'>('open');
+  const [workspaceTab, setWorkspaceTab] = useState<'open' | 'file' | 'scaffold'>('open');
+  const [filePathInput, setFilePathInput] = useState('');
   const [browsing, setBrowsing] = useState(false);
-  const [browseDirData, setBrowseDirData] = useState<{ current_path: string; parent_path: string | null; directories: { name: string; path: string }[] } | null>(null);
+  const [browseDirData, setBrowseDirData] = useState<{
+    current_path: string;
+    parent_path: string | null;
+    directories: { name: string; path: string }[];
+    files?: { name: string; path: string; extension?: string }[];
+  } | null>(null);
 
   const [modelsTab, setModelsTab] = useState<'local' | 'cloud'>('local');
   const [selectedProvider, setSelectedProvider] = useState<CloudProviderId>('openai');
@@ -54,6 +60,7 @@ export function IdeDialogs() {
     handleClearApiKey,
     handleOpenFile,
     handleOpenProject,
+    handlePickLocalFiles,
     handleSaveApiKey,
     handleTestApiKey,
     projectPathInput,
@@ -76,8 +83,13 @@ export function IdeDialogs() {
 
   useEffect(() => {
     const onTabEvent = (ev: Event) => {
-      const tab = (ev as CustomEvent<{ tab?: 'open' | 'scaffold' }>).detail?.tab;
-      if (tab === 'open' || tab === 'scaffold') setWorkspaceTab(tab);
+      const tab = (ev as CustomEvent<{ tab?: 'open' | 'file' | 'scaffold' }>).detail?.tab;
+      if (tab === 'open' || tab === 'file' || tab === 'scaffold') {
+        setWorkspaceTab(tab);
+        if (tab === 'file') {
+          void loadDirectories();
+        }
+      }
     };
     window.addEventListener('archon:workspace-modal-tab', onTabEvent);
     return () => window.removeEventListener('archon:workspace-modal-tab', onTabEvent);
@@ -171,7 +183,21 @@ export function IdeDialogs() {
                     : 'border-transparent text-fg-subtle hover:text-fg-soft'
                 }`}
               >
-                Open Workspace
+                Open Folder
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setWorkspaceTab('file');
+                  if (!browseDirData) void loadDirectories();
+                }}
+                className={`px-3 py-2 border-b-2 transition-colors cursor-pointer ${
+                  workspaceTab === 'file'
+                    ? 'border-accent text-fg'
+                    : 'border-transparent text-fg-subtle hover:text-fg-soft'
+                }`}
+              >
+                Open File
               </button>
               <button
                 type="button"
@@ -355,6 +381,113 @@ export function IdeDialogs() {
                     </div>
                   )}
                 </>
+              ) : workspaceTab === 'file' ? (
+                <div className="space-y-4">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const picked = await handlePickLocalFiles();
+                      if (picked) setShowOpenProjectModal(false);
+                    }}
+                    className="w-full py-2.5 px-4 rounded-control bg-accent-strong hover:bg-accent-hover text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                  >
+                    <Icons.FileCode />
+                    <span>Pick file(s) from your computer</span>
+                  </button>
+                  <p className="text-[11px] text-fg-subtle -mt-2 text-center">
+                    Works locally and on hosted Azure. Chromium browsers write back directly on Ctrl+S.
+                  </p>
+
+                  <div className="space-y-2 pt-3 border-t border-line-subtle">
+                    <label className="text-xs text-fg-muted">Or open a file by workspace / server path</label>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={filePathInput}
+                        onChange={(e) => setFilePathInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && filePathInput.trim()) {
+                            e.preventDefault();
+                            void handleOpenFile(filePathInput.trim()).then(opened => {
+                              if (opened) setShowOpenProjectModal(false);
+                            });
+                          }
+                        }}
+                        placeholder="path/to/file.py"
+                        className="flex-1 bg-canvas border border-line rounded-control px-3 py-2 text-sm font-mono text-fg focus:outline-none focus:border-accent"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!filePathInput.trim()) return;
+                          void handleOpenFile(filePathInput.trim()).then(opened => {
+                            if (opened) setShowOpenProjectModal(false);
+                          });
+                        }}
+                        className="bg-raised hover:bg-overlay text-fg border border-line px-4 py-2 rounded-control text-xs font-semibold cursor-pointer"
+                      >
+                        Open
+                      </button>
+                    </div>
+                  </div>
+
+                  {browseDirData && (
+                    <div className="bg-canvas border border-line rounded-control p-2.5 max-h-56 overflow-y-auto custom-scrollbar space-y-1 text-xs font-mono">
+                      <div className="text-fg-subtle flex items-center justify-between gap-2 pb-1 border-b border-line-subtle">
+                        <span className="truncate" title={browseDirData.current_path}>📂 {browseDirData.current_path}</span>
+                        <div className="flex items-center gap-2 flex-shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => loadDirectories('~')}
+                            className="text-fg-soft hover:text-accent-fg hover:underline cursor-pointer"
+                          >
+                            Home (~)
+                          </button>
+                          {browseDirData.parent_path && (
+                            <button
+                              type="button"
+                              onClick={() => loadDirectories(browseDirData.parent_path!)}
+                              className="text-accent-fg hover:underline cursor-pointer"
+                            >
+                              ↑ Up
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      {browseDirData.directories.map((dir) => (
+                        <div
+                          key={dir.path}
+                          className="flex items-center justify-between py-1 px-1.5 hover:bg-raised rounded cursor-pointer group"
+                          onClick={() => loadDirectories(dir.path)}
+                        >
+                          <span className="text-fg group-hover:text-accent-fg truncate">📁 {dir.name}</span>
+                          <span className="text-fg-subtle text-[11px]">→</span>
+                        </div>
+                      ))}
+                      {(browseDirData.files || []).map((file) => (
+                        <div
+                          key={file.path}
+                          className="flex items-center justify-between py-1 px-1.5 hover:bg-raised rounded cursor-pointer group"
+                          onClick={() => {
+                            setFilePathInput(file.path);
+                            void handleOpenFile(file.path).then(opened => {
+                              if (opened) setShowOpenProjectModal(false);
+                            });
+                          }}
+                        >
+                          <span className="flex items-center gap-1.5 min-w-0 text-fg-soft group-hover:text-accent-fg">
+                            {getFileIcon(file.name)}
+                            <span className="truncate">{file.name}</span>
+                          </span>
+                          <span className="text-fg-subtle text-[10px] uppercase flex-shrink-0">{file.extension || 'file'}</span>
+                        </div>
+                      ))}
+                      {browseDirData.directories.length === 0 && (!browseDirData.files || browseDirData.files.length === 0) && (
+                        <div className="text-fg-muted italic p-1">Empty directory</div>
+                      )}
+                    </div>
+                  )}
+                </div>
               ) : (
                 <div className="space-y-3">
                   <p className="text-xs text-fg-muted leading-relaxed">

@@ -1,11 +1,11 @@
 "use client";
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { detectTargetFilename } from '../../components/ui/markdown/CodeBlock';
 import { parseDiffBlocks, applyDiffBlocks } from '@/lib/diff';
 import { errorDetail, errorMessage } from '@/lib/api';
 import { githubFetch } from '@/lib/github';
 import type { IdeProps } from './IdeContext';
-import type { IdeStore } from './useIdeStore';
+import type { IdeStore, LocalFileHandle } from './useIdeStore';
 import type { PendingEdit } from './types';
 import { useFeedback } from '../../components/ui/Feedback';
 import { pathHits } from './violationUtils';
@@ -19,10 +19,13 @@ export function useEditorActions(ide: IdeProps & IdeStore) {
     apiBase,
     currentGitHubBranch,
     editorContent,
+    editorPrefs,
     editorStates,
     githubAuth,
     githubRepoInfo,
+    isDirty,
     isGitHubWorkspace,
+    localFileHandles,
     openTabs,
     remoteFileShas,
     setActiveTabPath,
@@ -65,7 +68,8 @@ export function useEditorActions(ide: IdeProps & IdeStore) {
             path: data.path,
             name: path.split('/').pop() || path,
             content: data.content,
-            original: data.content
+            original: data.content,
+            source: 'github' as const,
           };
           editorStates.current.delete(data.path);
           setOpenTabs(prev => [...prev, newTab]);
@@ -91,7 +95,8 @@ export function useEditorActions(ide: IdeProps & IdeStore) {
           path: data.path,
           name: data.filename,
           content: data.content,
-          original: data.content
+          original: data.content,
+          source: 'workspace' as const,
         };
         editorStates.current.delete(data.path);
         setOpenTabs(prev => [...prev, newTab]);
@@ -145,12 +150,88 @@ export function useEditorActions(ide: IdeProps & IdeStore) {
     }
   };
 
-  // Close tab
+  // Open a file directly from the user's computer (works both locally and on hosted Azure)
+  const openLocalFileEntry = (name: string, content: string, handle?: LocalFileHandle): string => {
+    const cleanName = name.trim() || 'untitled.txt';
+    const tabPath = `local://${cleanName}`;
+    if (handle) {
+      localFileHandles.current.set(tabPath, handle);
+    }
+    editorStates.current.delete(tabPath);
+    setOpenTabs(prev => {
+      const idx = prev.findIndex(t => t.path === tabPath);
+      const nextTab = { path: tabPath, name: cleanName, content, original: content, source: 'local' as const };
+      if (idx >= 0) {
+        const clone = [...prev];
+        clone[idx] = nextTab;
+        return clone;
+      }
+      return [...prev, nextTab];
+    });
+    setActiveTabPath(tabPath);
+    setEditorContent(content);
+    setIsDirty(false);
+    return tabPath;
+  };
+
+  // Pick one or more local files via File System Access API (with <input type="file"> fallback)
+  const handlePickLocalFiles = async (): Promise<boolean> => {
+    const w = typeof window !== 'undefined' ? (window as unknown as {
+      showOpenFilePicker?: (opts?: { multiple?: boolean }) => Promise<LocalFileHandle[]>;
+    }) : null;
+    if (w && typeof w.showOpenFilePicker === 'function') {
+      try {
+        const handles = await w.showOpenFilePicker({ multiple: true });
+        for (const h of handles) {
+          const file = await h.getFile();
+          const text = await file.text();
+          openLocalFileEntry(file.name, text, h);
+        }
+        return handles.length > 0;
+      } catch (err) {
+        if ((err as { name?: string })?.name === 'AbortError') return false;
+      }
+    }
+    return new Promise(resolve => {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.multiple = true;
+      input.onchange = async () => {
+        const list = input.files;
+        if (!list || list.length === 0) {
+          resolve(false);
+          return;
+        }
+        for (const file of Array.from(list)) {
+          const text = await file.text();
+          openLocalFileEntry(file.name, text);
+        }
+        resolve(true);
+      };
+      input.click();
+    });
+  };
+
+  // Open files dragged & dropped from OS file explorer onto the editor
+  const handleOpenDroppedFiles = async (files: FileList): Promise<void> => {
+    const list = Array.from(files);
+    for (const file of list) {
+      try {
+        const text = await file.text();
+        openLocalFileEntry(file.name, text);
+      } catch (err) {
+        toast({ tone: 'error', title: `Couldn't read ${file.name}`, detail: errorMessage(err) });
+      }
+    }
+  };
+
+  // Close tab helpers (VS Code context menu)
   const handleCloseTab = (path: string, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
     const filtered = openTabs.filter(t => t.path !== path);
     setOpenTabs(filtered);
     editorStates.current.delete(path);
+    localFileHandles.current.delete(path);
     if (pendingEdit?.path === path) setPendingEdit(null);
     if (activeTabPath === path) {
       if (filtered.length > 0) {
@@ -164,6 +245,68 @@ export function useEditorActions(ide: IdeProps & IdeStore) {
         setIsDirty(false);
       }
     }
+  };
+
+  const handleCloseOtherTabs = (keepPath: string) => {
+    const keep = openTabs.find(t => t.path === keepPath);
+    if (!keep) return;
+    for (const t of openTabs) {
+      if (t.path !== keepPath) {
+        editorStates.current.delete(t.path);
+        localFileHandles.current.delete(t.path);
+      }
+    }
+    setOpenTabs([keep]);
+    setActiveTabPath(keep.path);
+    setEditorContent(keep.content);
+    setIsDirty(keep.content !== keep.original);
+  };
+
+  const handleCloseTabsToRight = (path: string) => {
+    const idx = openTabs.findIndex(t => t.path === path);
+    if (idx < 0) return;
+    const kept = openTabs.slice(0, idx + 1);
+    const removed = openTabs.slice(idx + 1);
+    for (const t of removed) {
+      editorStates.current.delete(t.path);
+      localFileHandles.current.delete(t.path);
+    }
+    setOpenTabs(kept);
+    if (!kept.some(t => t.path === activeTabPath)) {
+      const next = kept[kept.length - 1];
+      setActiveTabPath(next ? next.path : '');
+      setEditorContent(next ? next.content : '');
+      setIsDirty(next ? next.content !== next.original : false);
+    }
+  };
+
+  const handleCloseSavedTabs = () => {
+    const kept = openTabs.filter(t => t.content !== t.original);
+    for (const t of openTabs) {
+      if (t.content === t.original) {
+        editorStates.current.delete(t.path);
+        localFileHandles.current.delete(t.path);
+      }
+    }
+    setOpenTabs(kept);
+    if (!kept.some(t => t.path === activeTabPath)) {
+      const next = kept[kept.length - 1];
+      setActiveTabPath(next ? next.path : '');
+      setEditorContent(next ? next.content : '');
+      setIsDirty(next ? next.content !== next.original : false);
+    }
+  };
+
+  const handleCloseAllTabs = () => {
+    for (const t of openTabs) {
+      editorStates.current.delete(t.path);
+      localFileHandles.current.delete(t.path);
+    }
+    setOpenTabs([]);
+    setActiveTabPath('');
+    setEditorContent('');
+    setIsDirty(false);
+    setPendingEdit(null);
   };
 
   // Update editor content
@@ -181,9 +324,55 @@ export function useEditorActions(ide: IdeProps & IdeStore) {
     setCursorPos({ line, col });
   };
 
-  // Save file to backend or GitHub commit (Ctrl+S)
-  const handleSaveFile = async () => {
-    if (!activeTabPath) return;
+  // Save file to local handle/download, backend workspace, or GitHub commit (Ctrl+S)
+  const handleSaveFile = async (overridePath?: string, overrideContent?: string) => {
+    const targetPath = overridePath || activeTabPath;
+    if (!targetPath) return;
+    const targetTab = openTabs.find(t => t.path === targetPath);
+    const contentToSave = overrideContent !== undefined ? overrideContent : (targetPath === activeTabPath ? editorContent : (targetTab?.content ?? ''));
+
+    // Browser-opened local file (File System Access API write-back or Blob download)
+    if (targetTab?.source === 'local' || targetPath.startsWith('local://')) {
+      const handle = localFileHandles.current.get(targetPath);
+      const fileName = targetTab?.name || targetPath.replace(/^local:\/\//, '') || 'untitled.txt';
+      if (handle) {
+        setSaveStatus('Saving...');
+        try {
+          const writable = await handle.createWritable();
+          await writable.write(contentToSave);
+          await writable.close();
+          setOpenTabs(prev => prev.map(t => t.path === targetPath ? { ...t, original: contentToSave } : t));
+          if (targetPath === activeTabPath) setIsDirty(false);
+          setSaveStatus('');
+          setLastAppliedNotice(null);
+          toast({ tone: 'success', title: `Saved ${fileName}` });
+          return;
+        } catch (err) {
+          setSaveStatus('');
+          toast({ tone: 'error', title: `Couldn't write ${fileName}`, detail: errorMessage(err) });
+          return;
+        }
+      }
+      try {
+        const blob = new Blob([contentToSave], { type: 'text/plain;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = fileName;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        setOpenTabs(prev => prev.map(t => t.path === targetPath ? { ...t, original: contentToSave } : t));
+        if (targetPath === activeTabPath) setIsDirty(false);
+        setSaveStatus('');
+        setLastAppliedNotice(null);
+        toast({ tone: 'success', title: `Downloaded ${fileName}` });
+      } catch (err) {
+        toast({ tone: 'error', title: `Couldn't export ${fileName}`, detail: errorMessage(err) });
+      }
+      return;
+    }
 
     // Direct commit to remote GitHub repository without local cloning
     if (isGitHubWorkspace && githubRepoInfo) {
@@ -193,26 +382,26 @@ export function useEditorActions(ide: IdeProps & IdeStore) {
           body: {
             owner: githubRepoInfo.owner,
             repo: githubRepoInfo.repo,
-            path: activeTabPath,
-            content: editorContent,
-            commit_message: `Update ${activeTabPath} via Archon Copilot`,
+            path: targetPath,
+            content: contentToSave,
+            commit_message: `Update ${targetPath} via Archon Copilot`,
             branch: currentGitHubBranch,
-            sha: remoteFileShas[activeTabPath] || undefined,
+            sha: remoteFileShas[targetPath] || undefined,
           },
         });
 
         if (res.ok) {
           const data = await res.json();
           if (data.new_file_sha) {
-            setRemoteFileShas(prev => ({ ...prev, [activeTabPath]: data.new_file_sha }));
+            setRemoteFileShas(prev => ({ ...prev, [targetPath]: data.new_file_sha }));
           }
-          setOpenTabs(prev => prev.map(t => t.path === activeTabPath ? { ...t, original: editorContent } : t));
-          setIsDirty(false);
+          setOpenTabs(prev => prev.map(t => t.path === targetPath ? { ...t, original: contentToSave } : t));
+          if (targetPath === activeTabPath) setIsDirty(false);
           setSaveStatus('');
           setLastAppliedNotice(null);
           toast({
             tone: 'success',
-            title: `Committed ${activeTabPath}`,
+            title: `Committed ${targetPath}`,
             detail: `${githubRepoInfo.full_name} on ${currentGitHubBranch}`,
           });
           return;
@@ -221,7 +410,7 @@ export function useEditorActions(ide: IdeProps & IdeStore) {
           setSaveStatus('');
           toast({
             tone: 'error',
-            title: `Couldn't commit ${activeTabPath} to GitHub`,
+            title: `Couldn't commit ${targetPath} to GitHub`,
             detail: `${errorDetail(errData)} Your changes are still in the editor. Check the token can write to the repo, then press Ctrl+S again.`,
           });
           return;
@@ -230,7 +419,7 @@ export function useEditorActions(ide: IdeProps & IdeStore) {
         setSaveStatus('');
         toast({
           tone: 'error',
-          title: `Couldn't reach the server to commit ${activeTabPath}`,
+          title: `Couldn't reach the server to commit ${targetPath}`,
           detail: `${errorMessage(e)}. Your changes are still in the editor; press Ctrl+S to retry.`,
         });
         return;
@@ -243,11 +432,11 @@ export function useEditorActions(ide: IdeProps & IdeStore) {
       const res = await fetch(`${apiBase}/api/workspace/file`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ path: activeTabPath, content: editorContent })
+        body: JSON.stringify({ path: targetPath, content: contentToSave })
       });
       if (res.ok) {
-        setOpenTabs(prev => prev.map(t => t.path === activeTabPath ? { ...t, original: editorContent } : t));
-        setIsDirty(false);
+        setOpenTabs(prev => prev.map(t => t.path === targetPath ? { ...t, original: contentToSave } : t));
+        if (targetPath === activeTabPath) setIsDirty(false);
         setSaveStatus('');
         setLastAppliedNotice(null);
         window.dispatchEvent(new CustomEvent('archon:workspace-mutated'));
@@ -255,7 +444,7 @@ export function useEditorActions(ide: IdeProps & IdeStore) {
         setSaveStatus('');
         toast({
           tone: 'error',
-          title: `Couldn't save ${activeTabPath}`,
+          title: `Couldn't save ${targetPath}`,
           detail: `${errorDetail(await res.text())} Your changes are still in the editor; press Ctrl+S to try again.`,
         });
       }
@@ -263,11 +452,33 @@ export function useEditorActions(ide: IdeProps & IdeStore) {
       setSaveStatus('');
       toast({
         tone: 'error',
-        title: `Couldn't save ${activeTabPath}`,
+        title: `Couldn't save ${targetPath}`,
         detail: `The orchestrator service (${apiBase}) isn't responding. Your changes are still in the editor; press Ctrl+S to try again.`,
       });
     }
   };
+
+  const handleSaveAllFiles = async () => {
+    const dirtyTabs = openTabs.filter(t => t.content !== t.original);
+    for (const tab of dirtyTabs) {
+      await handleSaveFile(tab.path, tab.content);
+    }
+  };
+
+  // Auto-save active workspace file after brief typing pause
+  const saveFileRef = useRef(handleSaveFile);
+  useEffect(() => {
+    saveFileRef.current = handleSaveFile;
+  });
+  useEffect(() => {
+    if (!editorPrefs.autoSave || !isDirty || !activeTabPath || isGitHubWorkspace) return;
+    const active = openTabs.find(t => t.path === activeTabPath);
+    if (!active || active.source === 'local' || activeTabPath.startsWith('local://')) return;
+    const timer = setTimeout(() => {
+      void saveFileRef.current(activeTabPath, editorContent);
+    }, 1200);
+    return () => clearTimeout(timer);
+  }, [editorPrefs.autoSave, isDirty, activeTabPath, editorContent, isGitHubWorkspace, openTabs]);
 
   // Put new text into a tab's buffer; the editor takes it in as one undo step
   const setTabContent = (path: string, content: string) => {
@@ -544,11 +755,19 @@ export function useEditorActions(ide: IdeProps & IdeStore) {
 
   return {
     handleOpenFile,
+    openLocalFileEntry,
+    handlePickLocalFiles,
+    handleOpenDroppedFiles,
     handleCreateAndOpenFile,
     handleCloseTab,
+    handleCloseOtherTabs,
+    handleCloseTabsToRight,
+    handleCloseSavedTabs,
+    handleCloseAllTabs,
     handleEditorChange,
     handleCursorChange,
     handleSaveFile,
+    handleSaveAllFiles,
     finishReview,
     openScratchTab,
     applyPersistedEdit,

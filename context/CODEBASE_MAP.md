@@ -83,7 +83,7 @@ File-by-file navigation index for Archon on branch `main`. Update this file when
 - [copilot_ide/services/orchestrator_service/app/config.py](file:///home/zelvis/Projects/Archon/copilot_ide/services/orchestrator_service/app/config.py) — Service URLs, model settings, `WORKSPACE_ROOT`, and timeout settings.
 - `routers/` — Route modules:
   - [health_rag.py](file:///home/zelvis/Projects/Archon/copilot_ide/services/orchestrator_service/app/routers/health_rag.py) (`/health`, `/api/database`, `/api/search`, `/api/ingest`, `/api/ingest-workspace` with in-process SCIP fallback when `ingestion-service` is unreachable)
-  - [workspace.py](file:///home/zelvis/Projects/Archon/copilot_ide/services/orchestrator_service/app/routers/workspace.py) (`/api/files`, `/api/file`, `/api/workspaces`, `/api/flow-trace`, `/api/knowledge-graph`, `/api/suggest-context`)
+  - [workspace.py](file:///home/zelvis/Projects/Archon/copilot_ide/services/orchestrator_service/app/routers/workspace.py) (`/api/files`, `/api/file`, `/api/workspaces`, `/api/workspace/search`, `/api/flow-trace`, `/api/knowledge-graph`, `/api/suggest-context`)
   - [terminal.py](file:///home/zelvis/Projects/Archon/copilot_ide/services/orchestrator_service/app/routers/terminal.py) (`/api/terminal/exec`)
   - [github.py](file:///home/zelvis/Projects/Archon/copilot_ide/services/orchestrator_service/app/routers/github.py) (`/api/github/*`)
   - [agent.py](file:///home/zelvis/Projects/Archon/copilot_ide/services/orchestrator_service/app/routers/agent.py) (`/api/generate`, `/api/models`)
@@ -117,7 +117,7 @@ File-by-file navigation index for Archon on branch `main`. Update this file when
 - `StudioHeader.tsx`, `SoundProvider.tsx`, `ServiceStatus.tsx`, `CommandPalette.tsx`, `ModelsContext.tsx`, `layout.tsx` — Shared top navigation shell (3 core studios + Discord status pill + subtle sound mute toggle via `src/lib/soundEngine.ts` + compact `Ctrl+K` palette + minimal service health dot; hidden on `/`).
 - `src/lib/slashCommands.ts` — Pure slash-command router (`resolveSlashInput`, `applySlashSideEffects`, `SLASH_HINTS`).
 - `src/lib/evalPref.ts` — Browser preference helper toggling Evaluation & Ask studio tabs (`readEvalPref`, `writeEvalPref`).
-- `ide/` — Code Editor studio (`page.tsx`, `Sidebar.tsx`, `EditorPane.tsx`, `AgentChat.tsx`, `IdeDialogs.tsx`, `TerminalPanel.tsx`, `ConformancePanel.tsx`, `useIdeStore.ts`).
+- `ide/` — Code Editor studio (`page.tsx`, `Sidebar.tsx`, `EditorPane.tsx`, `editorPrefs.ts`, `AgentChat.tsx`, `IdeDialogs.tsx`, `TerminalPanel.tsx`, `ConformancePanel.tsx`, `useIdeStore.ts`).
 - `architect/` — Architecture design studio (`page.tsx`).
 - `conformance/` — Conformance audit & graph studio (`page.tsx`).
 - `discord/` — Dedicated self-serve Discord Bot & Channel Integration portal (`page.tsx`, `DiscordPortal.tsx`).

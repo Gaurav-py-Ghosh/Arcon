@@ -1,20 +1,28 @@
 "use client";
-import { EditorState, Extension, StateEffect, StateField, type Range, type Text } from '@codemirror/state';
+import { Compartment, EditorState, Extension, StateEffect, StateField, type Range, type Text } from '@codemirror/state';
 import {
   EditorView, keymap, lineNumbers, highlightActiveLineGutter, highlightActiveLine,
   drawSelection, dropCursor, rectangularSelection, crosshairCursor,
+  scrollPastEnd, highlightWhitespace, highlightSpecialChars,
   Decoration, type DecorationSet, WidgetType,
 } from '@codemirror/view';
-import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
-import { searchKeymap, highlightSelectionMatches } from '@codemirror/search';
 import {
-  HighlightStyle, syntaxHighlighting, foldGutter, foldKeymap, indentOnInput, bracketMatching,
+  defaultKeymap, history, historyKeymap, indentWithTab,
+  toggleComment, moveLineUp, moveLineDown, copyLineUp, copyLineDown, deleteLine,
+} from '@codemirror/commands';
+import { searchKeymap, highlightSelectionMatches, selectNextOccurrence, gotoLine } from '@codemirror/search';
+import {
+  HighlightStyle, syntaxHighlighting, foldGutter, foldKeymap, indentOnInput, bracketMatching, indentUnit,
 } from '@codemirror/language';
+import { closeBrackets, closeBracketsKeymap, autocompletion, completionKeymap } from '@codemirror/autocomplete';
 import { tags as t } from '@lezer/highlight';
 import { python } from '@codemirror/lang-python';
 import { javascript } from '@codemirror/lang-javascript';
 import { json } from '@codemirror/lang-json';
 import { markdown } from '@codemirror/lang-markdown';
+import { html } from '@codemirror/lang-html';
+import { css } from '@codemirror/lang-css';
+import { DEFAULT_EDITOR_PREFS, type EditorPrefs } from './editorPrefs';
 
 /* -- Editor theme, built from the design tokens in globals.css ---- */
 const tint = (token: string, pct: number) => `color-mix(in oklab, var(--color-${token}) ${pct}%, transparent)`;
@@ -163,8 +171,71 @@ export function languageFor(path: string): Extension {
     case 'tsx': return javascript({ jsx: true, typescript: true });
     case 'json': return json();
     case 'md': case 'markdown': return markdown();
+    case 'html': case 'htm': return html();
+    case 'css': case 'scss': return css();
     default: return [];
   }
+}
+
+export function languageLabelFor(path: string): string {
+  switch (path.split('.').pop()?.toLowerCase()) {
+    case 'py': case 'pyi': return 'Python';
+    case 'ts': case 'mts': case 'cts': return 'TypeScript';
+    case 'tsx': return 'TypeScript React';
+    case 'js': case 'mjs': case 'cjs': return 'JavaScript';
+    case 'jsx': return 'JavaScript React';
+    case 'json': return 'JSON';
+    case 'md': case 'markdown': return 'Markdown';
+    case 'html': case 'htm': return 'HTML';
+    case 'css': case 'scss': return 'CSS';
+    case 'yaml': case 'yml': return 'YAML';
+    case 'sh': case 'bash': case 'zsh': return 'Shell';
+    case 'sql': return 'SQL';
+    case 'rs': return 'Rust';
+    case 'go': return 'Go';
+    default: return 'Plain Text';
+  }
+}
+
+export interface EditorCompartments {
+  wordWrap: Compartment;
+  tabSize: Compartment;
+  fontSize: Compartment;
+  whitespace: Compartment;
+}
+
+export function createEditorCompartments(): EditorCompartments {
+  return {
+    wordWrap: new Compartment(),
+    tabSize: new Compartment(),
+    fontSize: new Compartment(),
+    whitespace: new Compartment(),
+  };
+}
+
+function fontSizeTheme(fontSize: number): Extension {
+  return EditorView.theme({
+    '&': { fontSize: `${fontSize}px` },
+  });
+}
+
+function tabSizeExt(tabSize: 2 | 4): Extension {
+  return [EditorState.tabSize.of(tabSize), indentUnit.of(' '.repeat(tabSize))];
+}
+
+export function reconfigureEditorPrefs(
+  view: EditorView,
+  compartments: EditorCompartments,
+  prefs: EditorPrefs,
+): void {
+  view.dispatch({
+    effects: [
+      compartments.wordWrap.reconfigure(prefs.wordWrap ? EditorView.lineWrapping : []),
+      compartments.tabSize.reconfigure(tabSizeExt(prefs.tabSize)),
+      compartments.fontSize.reconfigure(fontSizeTheme(prefs.fontSize)),
+      compartments.whitespace.reconfigure(prefs.showWhitespace ? highlightWhitespace() : []),
+    ],
+  });
 }
 
 /* -- Architectural Conformance Violations & Cycles (jagged squiggles & inline notes) -- */
@@ -246,24 +317,56 @@ export const violationExtension = StateField.define<DecorationSet>({
 });
 
 /* -- Everything an IDE editor needs: gutters, folding, search, history, keys - */
-export function editorExtensions({ path, onSave }: { path: string; onSave: () => void }): Extension[] {
+export function editorExtensions({
+  path,
+  onSave,
+  prefs = DEFAULT_EDITOR_PREFS,
+  compartments,
+  onToggleWordWrap,
+}: {
+  path: string;
+  onSave: () => void;
+  prefs?: EditorPrefs;
+  compartments?: EditorCompartments;
+  onToggleWordWrap?: () => void;
+}): Extension[] {
+  const c = compartments ?? createEditorCompartments();
   return [
     lineNumbers(),
     highlightActiveLineGutter(),
+    highlightSpecialChars(),
     foldGutter(),
     drawSelection(),
     dropCursor(),
+    scrollPastEnd(),
     EditorState.allowMultipleSelections.of(true),
     indentOnInput(),
     bracketMatching(),
+    closeBrackets(),
+    autocompletion(),
     rectangularSelection(),
     crosshairCursor(),
     highlightActiveLine(),
     highlightSelectionMatches(),
     history(),
+    c.wordWrap.of(prefs.wordWrap ? EditorView.lineWrapping : []),
+    c.tabSize.of(tabSizeExt(prefs.tabSize)),
+    c.fontSize.of(fontSizeTheme(prefs.fontSize)),
+    c.whitespace.of(prefs.showWhitespace ? highlightWhitespace() : []),
     keymap.of([
       { key: 'Mod-s', preventDefault: true, run: () => { onSave(); return true; } },
+      { key: 'Alt-z', preventDefault: true, run: () => { onToggleWordWrap?.(); return Boolean(onToggleWordWrap); } },
+      { key: 'Mod-d', preventDefault: true, run: selectNextOccurrence },
+      { key: 'Mod-g', preventDefault: true, run: gotoLine },
+      { key: 'Mod-/', preventDefault: true, run: toggleComment },
+      { key: 'Alt-ArrowUp', preventDefault: true, run: moveLineUp },
+      { key: 'Alt-ArrowDown', preventDefault: true, run: moveLineDown },
+      { key: 'Shift-Alt-ArrowUp', preventDefault: true, run: copyLineUp },
+      { key: 'Shift-Alt-ArrowDown', preventDefault: true, run: copyLineDown },
+      { key: 'Mod-Shift-k', preventDefault: true, run: deleteLine },
       indentWithTab,
+      ...closeBracketsKeymap,
+      ...completionKeymap,
       ...defaultKeymap,
       ...searchKeymap,
       ...historyKeymap,

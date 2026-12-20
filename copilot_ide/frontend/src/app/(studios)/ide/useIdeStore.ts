@@ -1,5 +1,5 @@
 "use client";
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect, useCallback } from 'react';
 import type { KnowledgeGraphData, FlowStep } from '../../components/workspace/CodeKnowledgeGraph';
 import type { GitHubRepoInfo } from '../../components/workspace/GitHubOpenModal';
 import type { ContextFileItem, SuggestedFileItem } from '../../components/workspace/ContextFileChips';
@@ -8,6 +8,29 @@ import type { EditorState } from '@codemirror/state';
 import type { TerminalTab, AgentMessage, PendingEdit, AgentEdit, PendingHealPatch, HealReviewActions, PermissionMode, LiveConformanceSummary } from './types';
 import { WELCOME_MESSAGE } from './chatHistory';
 import { useGitHubAuth } from '../../components/workspace/useRunner';
+import { DEFAULT_EDITOR_PREFS, readEditorPrefs, writeEditorPrefs, type EditorPrefs } from './editorPrefs';
+
+export interface LocalFileHandle {
+  name: string;
+  getFile: () => Promise<File>;
+  createWritable: () => Promise<{ write: (data: string) => Promise<void>; close: () => Promise<void> }>;
+}
+
+export interface WorkspaceSearchResult {
+  path: string;
+  name: string;
+  line: number;
+  col: number;
+  preview: string;
+}
+
+export interface OpenTabItem {
+  path: string;
+  name: string;
+  content: string;
+  original: string;
+  source?: 'workspace' | 'github' | 'local';
+}
 
 export type MarkerKind = 'violation' | 'cycle';
 
@@ -100,13 +123,38 @@ export function useIdeStore() {
   const quickOpenInputRef = useRef<HTMLInputElement>(null);
   
   // Tabbed Editor State
-  const [openTabs, setOpenTabs] = useState<{ path: string; name: string; content: string; original: string }[]>([]);
+  const [openTabs, setOpenTabs] = useState<OpenTabItem[]>([]);
   const [activeTabPath, setActiveTabPath] = useState<string>('');
   const [editorContent, setEditorContent] = useState<string>('');
   const [isDirty, setIsDirty] = useState<boolean>(false);
   const [cursorPos, setCursorPos] = useState({ line: 1, col: 1 });
+  const [selectionInfo, setSelectionInfo] = useState({ chars: 0, count: 1 });
   const [saveStatus, setSaveStatus] = useState<string>('');
   const [lastAppliedNotice, setLastAppliedNotice] = useState<string | null>(null);
+  const localFileHandles = useRef(new Map<string, LocalFileHandle>());
+
+  // VS Code-style Editor Preferences (word wrap, tab size, font size, auto save, whitespace)
+  const [editorPrefs, setEditorPrefsState] = useState<EditorPrefs>(DEFAULT_EDITOR_PREFS);
+  useEffect(() => {
+    setEditorPrefsState(readEditorPrefs());
+  }, []);
+  const updateEditorPrefs = useCallback((patch: Partial<EditorPrefs> | ((prev: EditorPrefs) => EditorPrefs)) => {
+    setEditorPrefsState(prev => {
+      const next = typeof patch === 'function' ? patch(prev) : { ...prev, ...patch };
+      writeEditorPrefs(next);
+      return next;
+    });
+  }, []);
+
+  // Sidebar visibility & workspace text search state
+  const [sidebarVisible, setSidebarVisible] = useState(true);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchCaseSensitive, setSearchCaseSensitive] = useState(false);
+  const [searchRegex, setSearchRegex] = useState(false);
+  const [searchResults, setSearchResults] = useState<WorkspaceSearchResult[]>([]);
+  const [searchTruncated, setSearchTruncated] = useState(false);
+  const [searchError, setSearchError] = useState('');
+  const [searchingWorkspace, setSearchingWorkspace] = useState(false);
 
   // CodeMirror state per open tab (text, undo history, folds), keyed by path
   const editorStates = useRef(new Map<string, EditorState>());
@@ -267,10 +315,31 @@ export function useIdeStore() {
     setIsDirty,
     cursorPos,
     setCursorPos,
+    selectionInfo,
+    setSelectionInfo,
     saveStatus,
     setSaveStatus,
     lastAppliedNotice,
     setLastAppliedNotice,
+    localFileHandles,
+    editorPrefs,
+    updateEditorPrefs,
+    sidebarVisible,
+    setSidebarVisible,
+    searchQuery,
+    setSearchQuery,
+    searchCaseSensitive,
+    setSearchCaseSensitive,
+    searchRegex,
+    setSearchRegex,
+    searchResults,
+    setSearchResults,
+    searchTruncated,
+    setSearchTruncated,
+    searchError,
+    setSearchError,
+    searchingWorkspace,
+    setSearchingWorkspace,
     editorStates,
     pendingEdit,
     setPendingEdit,

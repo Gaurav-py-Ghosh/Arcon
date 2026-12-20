@@ -26,6 +26,8 @@ import { AgentChat } from './AgentChat';
 import { IdeDialogs } from './IdeDialogs';
 import { useCommand } from '../../components/workspace/commandsContext';
 import { writeLastProject } from './lastProject';
+import { languageLabelFor } from './codemirror';
+import { clampFontSize, DEFAULT_EDITOR_PREFS } from './editorPrefs';
 
 /* -- VS Code Style Archon Agent IDE Workspace ---------------- */
 function VSCodeAgentIDE(props: IdeProps) {
@@ -47,6 +49,8 @@ function VSCodeAgentIDE(props: IdeProps) {
     currentProjectName,
     currentProjectPath,
     cursorPos,
+    editorPrefs,
+    updateEditorPrefs,
     gitBranch,
     githubRepoInfo,
     githubAuth,
@@ -56,6 +60,8 @@ function VSCodeAgentIDE(props: IdeProps) {
     knowledgeGraphData,
     liveConformance,
     selectedModel,
+    selectionInfo,
+    setActiveActivity,
     setActiveFlowSequence,
     setActiveFlowSteps,
     setActiveTabPath,
@@ -76,6 +82,7 @@ function VSCodeAgentIDE(props: IdeProps) {
     setShowGitHubModal,
     setShowIndexDrawer,
     setShowKnowledgeGraph,
+    setSidebarVisible,
     setViolationMarkers,
     setWorkspaceTree,
     showAutoForkModal,
@@ -83,6 +90,7 @@ function VSCodeAgentIDE(props: IdeProps) {
     showGitHubModal,
     showIndexDrawer,
     showKnowledgeGraph,
+    sidebarVisible,
   } = ide;
 
   // Deep link: open the file (and line) once its project has loaded
@@ -158,13 +166,66 @@ function VSCodeAgentIDE(props: IdeProps) {
     keep.catch(() => setGithubToken(legacy));
   }, [runner, setGithubToken]);
 
-  useCommand('workspace.openFolder', { run: () => ide.setShowOpenProjectModal(true) });
+  // Global VS Code font zoom shortcuts (Ctrl+=, Ctrl+-, Ctrl+0)
+  useEffect(() => {
+    const onZoomKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      if (e.key === '=' || e.key === '+') {
+        e.preventDefault();
+        updateEditorPrefs(p => ({ ...p, fontSize: clampFontSize(p.fontSize + 1) }));
+      } else if (e.key === '-') {
+        e.preventDefault();
+        updateEditorPrefs(p => ({ ...p, fontSize: clampFontSize(p.fontSize - 1) }));
+      } else if (e.key === '0') {
+        const el = document.activeElement as HTMLElement | null;
+        if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') && !el.closest('.cm-editor')) return;
+        e.preventDefault();
+        updateEditorPrefs(p => ({ ...p, fontSize: DEFAULT_EDITOR_PREFS.fontSize }));
+      }
+    };
+    window.addEventListener('keydown', onZoomKey);
+    return () => window.removeEventListener('keydown', onZoomKey);
+  }, [updateEditorPrefs]);
+
+  useCommand('workspace.openFolder', {
+    run: () => {
+      window.dispatchEvent(new CustomEvent('archon:workspace-modal-tab', { detail: { tab: 'open' } }));
+      ide.setShowOpenProjectModal(true);
+    },
+  });
+  useCommand('workspace.openFile', {
+    run: () => {
+      window.dispatchEvent(new CustomEvent('archon:workspace-modal-tab', { detail: { tab: 'file' } }));
+      ide.setShowOpenProjectModal(true);
+    },
+  });
+  useCommand('workspace.searchFiles', {
+    run: () => {
+      setActiveActivity('search');
+      setSidebarVisible(true);
+    },
+  });
   useCommand('workspace.openGitHub', { run: () => setShowGitHubModal(true) });
   useCommand('workspace.quickOpen', { run: () => ide.setShowQuickOpen(true) });
   useCommand('workspace.index', { run: () => setShowIndexDrawer(true) });
   useCommand('workspace.graph', { run: () => setShowKnowledgeGraph(true) });
-  useCommand('editor.save', { run: () => ide.handleSaveFile() });
+  useCommand('editor.save', { run: () => void ide.handleSaveFile() });
+  useCommand('editor.saveAll', { run: () => void ide.handleSaveAllFiles() });
+  useCommand('editor.find', {
+    run: () => window.dispatchEvent(new CustomEvent('archon:editor-action', { detail: { action: 'find' } })),
+  });
+  useCommand('editor.goToLine', {
+    run: () => window.dispatchEvent(new CustomEvent('archon:editor-action', { detail: { action: 'gotoLine' } })),
+  });
+  useCommand('editor.toggleSidebar', { run: () => setSidebarVisible(!sidebarVisible) });
+  useCommand('editor.toggleWordWrap', { run: () => updateEditorPrefs(p => ({ ...p, wordWrap: !p.wordWrap })) });
+  useCommand('editor.toggleAutoSave', { run: () => updateEditorPrefs(p => ({ ...p, autoSave: !p.autoSave })) });
+  useCommand('editor.zoomIn', { run: () => updateEditorPrefs(p => ({ ...p, fontSize: clampFontSize(p.fontSize + 1) })) });
+  useCommand('editor.zoomOut', { run: () => updateEditorPrefs(p => ({ ...p, fontSize: clampFontSize(p.fontSize - 1) })) });
+  useCommand('editor.resetZoom', { run: () => updateEditorPrefs(p => ({ ...p, fontSize: DEFAULT_EDITOR_PREFS.fontSize })) });
   useCommand('editor.closeTab', { run: () => activeTabPath && ide.handleCloseTab(activeTabPath) });
+  useCommand('editor.closeOtherTabs', { run: () => activeTabPath && ide.handleCloseOtherTabs(activeTabPath) });
+  useCommand('editor.closeAllTabs', { run: () => ide.handleCloseAllTabs() });
   useCommand('terminal.toggle', { run: () => setShowBottomPanel(!showBottomPanel) });
   useCommand('chat.new', { run: () => ide.handleNewChat() });
   useCommand('chat.focus', { run: () => ide.agentInputRef.current?.focus() });
@@ -187,8 +248,8 @@ function VSCodeAgentIDE(props: IdeProps) {
       </div>
 
       {/* ── 5. Status Bar (Bottom, 24px) ──────────────────────────── */}
-      <div className="h-[24px] bg-canvas border-t border-line-subtle px-3 flex justify-between items-center text-xs font-mono text-fg-subtle flex-shrink-0 select-none">
-        <div className="flex items-center gap-4">
+      <div className="h-[24px] bg-canvas border-t border-line-subtle px-3 flex justify-between items-center gap-3 text-xs font-mono text-fg-subtle flex-shrink-0 select-none overflow-x-auto">
+        <div className="flex items-center gap-3 flex-shrink-0">
           <button
             type="button"
             onClick={() => {
@@ -202,13 +263,60 @@ function VSCodeAgentIDE(props: IdeProps) {
             <span>⎇ {gitBranch} ({currentProjectName || 'No folder'})</span>
           </button>
           {activeTab && (
-            <span>
+            <button
+              type="button"
+              onClick={() => window.dispatchEvent(new CustomEvent('archon:editor-action', { detail: { action: 'gotoLine' } }))}
+              title="Go to Line (Ctrl+G)"
+              className="hover:text-fg cursor-pointer"
+            >
               Ln {cursorPos.line}, Col {cursorPos.col}
-            </span>
+              {selectionInfo.chars > 0 && ` (${selectionInfo.chars} selected)`}
+            </button>
           )}
         </div>
 
-        <div className="flex items-center gap-4">
+        <div className="flex items-center gap-3 flex-shrink-0">
+          {activeTab && (
+            <>
+              <button
+                type="button"
+                onClick={() => updateEditorPrefs(p => ({ ...p, tabSize: p.tabSize === 2 ? 4 : 2 }))}
+                title="Toggle indentation size"
+                className="hover:text-fg cursor-pointer hidden md:inline"
+              >
+                Spaces: {editorPrefs.tabSize}
+              </button>
+              <button
+                type="button"
+                onClick={() => updateEditorPrefs(p => ({ ...p, wordWrap: !p.wordWrap }))}
+                title="Toggle word wrap (Alt+Z)"
+                className={`hover:text-fg cursor-pointer hidden md:inline ${editorPrefs.wordWrap ? 'text-accent-fg' : ''}`}
+              >
+                Wrap: {editorPrefs.wordWrap ? 'On' : 'Off'}
+              </button>
+              <button
+                type="button"
+                onClick={() => updateEditorPrefs(p => ({ ...p, autoSave: !p.autoSave }))}
+                title="Toggle auto save"
+                className={`hover:text-fg cursor-pointer hidden lg:inline ${editorPrefs.autoSave ? 'text-success' : ''}`}
+              >
+                {editorPrefs.autoSave ? 'Auto Save: On' : 'Auto Save'}
+              </button>
+              {editorPrefs.fontSize !== DEFAULT_EDITOR_PREFS.fontSize && (
+                <button
+                  type="button"
+                  onClick={() => updateEditorPrefs(p => ({ ...p, fontSize: DEFAULT_EDITOR_PREFS.fontSize }))}
+                  title="Reset font size (Ctrl+0)"
+                  className="text-accent-fg hover:text-fg cursor-pointer"
+                >
+                  {editorPrefs.fontSize}px
+                </button>
+              )}
+              <span className="hidden lg:inline">UTF-8</span>
+              <span className="hidden lg:inline">LF</span>
+              <span className="text-fg-muted hidden sm:inline">{languageLabelFor(activeTab.path)}</span>
+            </>
+          )}
           {liveConformance && (
             <button
               onClick={() => setRightPanelTab('conformance')}

@@ -1,15 +1,6 @@
 "use client";
 import React, { useState } from 'react';
 import { Glyph, type GlyphName } from '../ui/Icons';
-import { EVALUATION_DATA } from './evaluationData';
-import { JsonDataModal } from './JsonDataModal';
-import { ExecutiveOverview } from './ExecutiveOverview';
-import { Exercise1Models } from './Exercise1Models';
-import { Exercise2Dataset } from './Exercise2Dataset';
-import { Exercise3Metrics } from './Exercise3Metrics';
-import { Exercise4Analysis } from './Exercise4Analysis';
-import { Exercise5Traces } from './Exercise5Traces';
-import { Exercise6MultiHop } from './Exercise6MultiHop';
 import { AblationTab } from './AblationTab';
 import { ClassifierBenchmarkTab } from './ClassifierBenchmarkTab';
 import { ConformanceEngineTab } from './ConformanceEngineTab';
@@ -17,18 +8,9 @@ import { JuryEvaluationTab } from './JuryEvaluationTab';
 import { ArchonGuardTab } from './ArchonGuardTab';
 
 export function EvaluationDashboard() {
-  const [activeTab, setActiveTab] = useState<number>(0);
-  const [selectedTraceQuestionId, setSelectedTraceQuestionId] = useState<string>('Q12');
-  const [isJsonModalOpen, setIsJsonModalOpen] = useState<boolean>(false);
+  const [activeTab, setActiveTab] = useState<number>(7);
 
   const tabs = [
-    { id: 0, label: 'Overview', sub: 'Executive Summary', icon: 'trophy' as GlyphName },
-    { id: 1, label: 'Models', sub: 'Profiles & Invariants', icon: 'bot' as GlyphName },
-    { id: 2, label: 'Dataset', sub: '26-Question Bank', icon: 'clipboard' as GlyphName },
-    { id: 3, label: 'Metrics', sub: 'Formulas & Charts', icon: 'chart' as GlyphName },
-    { id: 4, label: 'Trade-offs', sub: 'Trade-offs & Router', icon: 'scale' as GlyphName },
-    { id: 5, label: 'Traces', sub: 'RAG Pipeline Flow', icon: 'search' as GlyphName },
-    { id: 6, label: 'Multi-hop', sub: 'Repository Graph', icon: 'network' as GlyphName },
     { id: 7, label: 'SCIP ablation', sub: 'Code Intelligence Δ', icon: 'zap' as GlyphName },
     { id: 8, label: 'Layer classifier', sub: 'Kev vs Groq vs Laya', icon: 'network' as GlyphName },
     { id: 9, label: 'Conformance engine', sub: 'AST → graph → Tarjan → rules', icon: 'search' as GlyphName },
@@ -55,25 +37,9 @@ export function EvaluationDashboard() {
                 </span>
               </div>
               <p className="text-xs font-mono text-fg-subtle">
-                Benchmarking 3 Open-Weights LLMs Across 26 Enterprise API Queries
+                SCIP Ablation, Layer Classifier, Conformance Engine, Bias Jury &amp; Archon Guard
               </p>
             </div>
-          </div>
-
-          <div className="flex items-center gap-2.5">
-            <button
-              onClick={() => setIsJsonModalOpen(true)}
-              className="px-3.5 py-1.5 rounded-control bg-overlay hover:bg-selected text-[#93c5fd] hover:text-white border border-line-strong text-xs font-mono font-semibold transition-all flex items-center gap-2 cursor-pointer"
-              title="Inspect complete evaluation_report.json data"
-            >
-              <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                <polyline points="14 2 14 8 20 8" />
-                <line x1="16" y1="13" x2="8" y2="13" />
-                <line x1="16" y1="17" x2="8" y2="17" />
-              </svg>
-              <span>View Raw JSON</span>
-            </button>
           </div>
         </div>
 
@@ -105,37 +71,12 @@ export function EvaluationDashboard() {
 
       {/* Main Tab Content Viewport */}
       <main className="max-w-[1440px] mx-auto px-4 md:px-8 pt-8">
-        {activeTab === 0 && (
-          <ExecutiveOverview
-            onNavigateTab={setActiveTab}
-            onOpenJson={() => setIsJsonModalOpen(true)}
-          />
-        )}
-        {activeTab === 1 && <Exercise1Models />}
-        {activeTab === 2 && (
-          <Exercise2Dataset
-            onSelectTraceQuestion={setSelectedTraceQuestionId}
-            onNavigateTab={setActiveTab}
-          />
-        )}
-        {activeTab === 3 && <Exercise3Metrics />}
-        {activeTab === 4 && <Exercise4Analysis onNavigateTab={setActiveTab} />}
-        {activeTab === 5 && (
-          <Exercise5Traces initialQuestionId={selectedTraceQuestionId} />
-        )}
-        {activeTab === 6 && <Exercise6MultiHop />}
         {activeTab === 7 && <AblationTab />}
         {activeTab === 8 && <ClassifierBenchmarkTab />}
         {activeTab === 9 && <ConformanceEngineTab />}
         {activeTab === 10 && <JuryEvaluationTab />}
         {activeTab === 11 && <ArchonGuardTab onNavigateTab={setActiveTab} />}
       </main>
-
-      {/* Raw JSON Explorer Modal */}
-      <JsonDataModal
-        isOpen={isJsonModalOpen}
-        onClose={() => setIsJsonModalOpen(false)}
-      />
     </div>
   );
 }
