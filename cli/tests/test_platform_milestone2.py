@@ -159,7 +159,7 @@ class TestHarnessModesConformanceAndUndo(unittest.TestCase):
             ws.mkdir()
             (ws / "app.py").write_text("VALUE = 1\n", encoding="utf-8")
 
-            with patch.dict(os.environ, {"ARCHON_HOME": str(home)}, clear=False):
+            with patch.dict(os.environ, {"ARCHON_HOME": str(home), "ARCHON_AUTH_REQUIRED": "0"}, clear=False):
                 res = asyncio.run(
                     run_agent_turn(
                         workspace=ws,
@@ -240,7 +240,7 @@ class TestOrchestratorHarnessAndUndoRoutes(unittest.TestCase):
             ws.mkdir()
             (ws / "main.py").write_text("x = 1\n", encoding="utf-8")
 
-            with patch.dict(os.environ, {"ARCHON_HOME": str(home)}, clear=False):
+            with patch.dict(os.environ, {"ARCHON_HOME": str(home), "ARCHON_AUTH_REQUIRED": "0"}, clear=False):
                 sess = ArchonTuiSession(target_path=str(ws), blueprint="clean")
                 self.assertEqual(sess.permission_mode, "approval")
                 self.assertEqual(cycle_permission_mode(sess), "auto_edit")

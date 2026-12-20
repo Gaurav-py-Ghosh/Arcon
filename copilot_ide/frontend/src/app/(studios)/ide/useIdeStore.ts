@@ -9,6 +9,8 @@ import type { TerminalTab, AgentMessage, PendingEdit, AgentEdit, PendingHealPatc
 import { WELCOME_MESSAGE } from './chatHistory';
 import { useGitHubAuth } from '../../components/workspace/useRunner';
 import { DEFAULT_EDITOR_PREFS, readEditorPrefs, writeEditorPrefs, type EditorPrefs } from './editorPrefs';
+import type { ChatThreadSummary } from '@/lib/memory';
+import { useAuth } from '../AuthContext';
 
 export interface LocalFileHandle {
   name: string;
@@ -134,17 +136,40 @@ export function useIdeStore() {
   const localFileHandles = useRef(new Map<string, LocalFileHandle>());
 
   // VS Code-style Editor Preferences (word wrap, tab size, font size, auto save, whitespace)
+  const { user: authUser, memory: authMemory, updateMemory: updateAuthMemory } = useAuth();
   const [editorPrefs, setEditorPrefsState] = useState<EditorPrefs>(DEFAULT_EDITOR_PREFS);
+  const editorPrefsHydratedRef = useRef(false);
+  const editorPrefsSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
-    setEditorPrefsState(readEditorPrefs());
+    const localPrefs = readEditorPrefs();
+    const remote = authMemory?.editor_prefs;
+    if (remote && typeof remote === 'object' && Object.keys(remote).length > 0 && !editorPrefsHydratedRef.current) {
+      editorPrefsHydratedRef.current = true;
+      const merged = { ...localPrefs, ...(remote as Partial<EditorPrefs>) };
+      setEditorPrefsState(merged);
+      writeEditorPrefs(merged);
+    } else if (!editorPrefsHydratedRef.current) {
+      setEditorPrefsState(localPrefs);
+    }
+  }, [authMemory?.editor_prefs]);
+  useEffect(() => {
+    return () => {
+      if (editorPrefsSaveTimerRef.current) clearTimeout(editorPrefsSaveTimerRef.current);
+    };
   }, []);
   const updateEditorPrefs = useCallback((patch: Partial<EditorPrefs> | ((prev: EditorPrefs) => EditorPrefs)) => {
     setEditorPrefsState(prev => {
       const next = typeof patch === 'function' ? patch(prev) : { ...prev, ...patch };
       writeEditorPrefs(next);
+      if (authUser) {
+        if (editorPrefsSaveTimerRef.current) clearTimeout(editorPrefsSaveTimerRef.current);
+        editorPrefsSaveTimerRef.current = setTimeout(() => {
+          void updateAuthMemory({ editor_prefs: next as unknown as Record<string, unknown> });
+        }, 400);
+      }
       return next;
     });
-  }, []);
+  }, [authUser, updateAuthMemory]);
 
   // Sidebar visibility & workspace text search state
   const [sidebarVisible, setSidebarVisible] = useState(true);
@@ -212,6 +237,11 @@ export function useIdeStore() {
   const [agentMessages, setAgentMessages] = useState<AgentMessage[]>([WELCOME_MESSAGE]);
   // Project whose saved conversation is loaded ('' = none yet)
   const [chatProjectKey, setChatProjectKey] = useState('');
+  // Persistent multi-thread chat history (SQLite per user & project)
+  const [activeChatThreadId, setActiveChatThreadId] = useState('');
+  const [chatThreads, setChatThreads] = useState<ChatThreadSummary[]>([]);
+  const [showChatHistory, setShowChatHistory] = useState(false);
+  const [loadingChatHistory, setLoadingChatHistory] = useState(false);
   const agentAbortRef = useRef<AbortController | null>(null);
   const agentInputRef = useRef<HTMLTextAreaElement>(null);
   // A line to scroll to once its file is in the editor (deep links)
@@ -382,6 +412,14 @@ export function useIdeStore() {
     setAgentMessages,
     chatProjectKey,
     setChatProjectKey,
+    activeChatThreadId,
+    setActiveChatThreadId,
+    chatThreads,
+    setChatThreads,
+    showChatHistory,
+    setShowChatHistory,
+    loadingChatHistory,
+    setLoadingChatHistory,
     agentAbortRef,
     agentInputRef,
     pendingReveal,

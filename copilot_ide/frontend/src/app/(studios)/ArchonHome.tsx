@@ -8,6 +8,7 @@ import { ServiceStatus } from './ServiceStatus';
 import { SoundToggle } from './SoundProvider';
 import { usePaletteShortcut } from './CommandPalette';
 import { useOpenCommandPalette } from '../components/workspace/commandsContext';
+import { useAuth } from './AuthContext';
 import { API_BASE } from '@/lib/api';
 import { SLASH_HINTS, applySlashSideEffects, resolveSlashInput } from '@/lib/slashCommands';
 import { playRepelSound, playRippleSound } from '@/lib/soundEngine';
@@ -39,6 +40,7 @@ function formatClock(now: Date): string {
 
 export function ArchonHome() {
   const router = useRouter();
+  const { user, authRequired, isBypass, memory, logout } = useAuth();
   const openPalette = useOpenCommandPalette();
   const paletteShortcut = usePaletteShortcut();
 
@@ -338,6 +340,22 @@ export function ArchonHome() {
         </div>
         <div className="flex items-center gap-3 flex-shrink-0">
           {clock && <span className="tabular-nums text-fg-subtle">{clock}</span>}
+          {authRequired && user && (
+            <div className="flex items-center gap-2">
+              <span className="hidden sm:inline text-fg-muted font-mono">
+                {isBypass ? 'local' : `@${user.username}`}
+              </span>
+              {!isBypass && (
+                <button
+                  type="button"
+                  onClick={() => void logout()}
+                  className="text-fg-subtle hover:text-fg-strong transition-colors cursor-pointer"
+                >
+                  Sign out
+                </button>
+              )}
+            </div>
+          )}
           <SoundToggle />
           <ServiceStatus appVersion="v1.0" />
         </div>
@@ -422,6 +440,17 @@ export function ArchonHome() {
             </div>
           )}
         </form>
+
+        {memory?.last_project_name && (
+          <div className="mt-2.5 flex justify-center">
+            <Link
+              href="/ide"
+              className="text-xs font-mono text-accent-fg/85 hover:text-accent-fg transition-colors"
+            >
+              Resume {memory.last_project_name} →
+            </Link>
+          </div>
+        )}
 
         {/* Quiet typographic navigation */}
         <nav aria-label="Studios" className="mt-3 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs text-fg-muted">

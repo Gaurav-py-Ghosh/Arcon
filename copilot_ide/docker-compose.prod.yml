@@ -66,6 +66,7 @@ services:
       - ../conformance:/app/conformance:ro
       - ../cli:/app/cli:ro
       - ../test_codebases:/archon_repo/test_codebases:ro
+      - archon_data:/app/data
       - ${HOST_USERS_DIR:-/tmp}:/mnt/c/Users:ro
     env_file:
       - path: ../.env
@@ -89,6 +90,8 @@ services:
       - LANGSMITH_PROJECT=${LANGSMITH_PROJECT:-archon}
       - LANGSMITH_TRACING_V2=${LANGSMITH_TRACING_V2:-}
       - LANGSMITH_TRACING=${LANGSMITH_TRACING:-}
+      - ARCHON_DB_PATH=/app/data/archon_memory.db
+      - ARCHON_AUTH_REQUIRED=${ARCHON_AUTH_REQUIRED:-1}
       - PYTHONUNBUFFERED=1
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -198,6 +201,8 @@ services:
       - arcgen-service
 
 volumes:
+  archon_data:
+    driver: local
   rag_data:
     driver: local
   rag_hf_cache:

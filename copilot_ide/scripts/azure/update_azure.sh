@@ -154,6 +154,79 @@ update_arcgen() {
     echo -e "${GREEN}✅ archon-arcgen updated: https://$ARCGEN_FQDN${NC}\n"
 }
 
+ensure_api_storage() {
+    local storage_name="archondata"
+    local share_name="archon-data"
+    local mount_path="/app/data"
+    local vol_name="archon-data-vol"
+
+    if ! az containerapp env storage show --name "$ENV_NAME" --resource-group "$RG" --storage-name "$storage_name" >/dev/null 2>&1; then
+        echo -e "${CYAN}💾 Provisioning Azure Files persistent storage for SQLite memory...${NC}"
+        local sa_name
+        sa_name=$(az storage account list --resource-group "$RG" --query "[0].name" -o tsv 2>/dev/null || true)
+        if [[ -z "$sa_name" ]]; then
+            local location
+            location=$(az group show --name "$RG" --query "location" -o tsv 2>/dev/null || echo "uaenorth")
+            sa_name="archondata$(date +%s | tail -c 7)"
+            az storage account create \
+                --name "$sa_name" \
+                --resource-group "$RG" \
+                --location "$location" \
+                --sku Standard_LRS \
+                --kind StorageV2 \
+                --output none
+        fi
+        local sa_key
+        sa_key=$(az storage account keys list --resource-group "$RG" --account-name "$sa_name" --query "[0].value" -o tsv)
+        az storage share-rm create \
+            --resource-group "$RG" \
+            --storage-account "$sa_name" \
+            --name "$share_name" \
+            --quota 5 \
+            --output none
+        az containerapp env storage set \
+            --name "$ENV_NAME" \
+            --resource-group "$RG" \
+            --storage-name "$storage_name" \
+            --azure-file-account-name "$sa_name" \
+            --azure-file-account-key "$sa_key" \
+            --azure-file-share-name "$share_name" \
+            --access-mode ReadWrite \
+            --output none
+    fi
+
+    local existing_mount
+    existing_mount=$(az containerapp show --name "archon-api" --resource-group "$RG" \
+        --query "properties.template.containers[0].volumeMounts[?mountPath=='$mount_path'].volumeName | [0]" -o tsv 2>/dev/null || true)
+    if [[ -z "$existing_mount" || "$existing_mount" == "None" ]]; then
+        echo -e "${CYAN}🔗 Mounting Azure Files volume ($mount_path) on archon-api...${NC}"
+        local tmp_yaml
+        tmp_yaml="$(mktemp /tmp/archon-api-XXXXXX.yaml)"
+        az containerapp show --name "archon-api" --resource-group "$RG" -o yaml > "$tmp_yaml"
+        python3 - "$tmp_yaml" "$vol_name" "$storage_name" "$mount_path" <<'PY'
+import sys, yaml
+path, vol_name, storage_name, mount_path = sys.argv[1:5]
+with open(path, "r", encoding="utf-8") as fh:
+    doc = yaml.safe_load(fh)
+tpl = doc.setdefault("properties", {}).setdefault("template", {})
+volumes = tpl.get("volumes") or []
+if not any(v.get("name") == vol_name for v in volumes):
+    volumes.append({"name": vol_name, "storageType": "AzureFile", "storageName": storage_name})
+tpl["volumes"] = volumes
+containers = tpl.get("containers") or []
+if containers:
+    mounts = containers[0].get("volumeMounts") or []
+    if not any(m.get("mountPath") == mount_path for m in mounts):
+        mounts.append({"volumeName": vol_name, "mountPath": mount_path})
+    containers[0]["volumeMounts"] = mounts
+with open(path, "w", encoding="utf-8") as fh:
+    yaml.safe_dump(doc, fh, sort_keys=False)
+PY
+        az containerapp update --name "archon-api" --resource-group "$RG" --yaml "$tmp_yaml" --output none
+        rm -f "$tmp_yaml"
+    fi
+}
+
 update_api() {
     echo -e "${CYAN}🔨 [1/3] Building Orchestrator API (archon-api)...${NC}"
     docker build -t "$ACR_SERVER/archon-api:$TAG" -t "$ACR_SERVER/archon-api:latest" \
@@ -164,7 +237,13 @@ update_api() {
     docker push "$ACR_SERVER/archon-api:latest"
     
     echo -e "${CYAN}🔄 [3/3] Deploying to Azure Container Apps (archon-api)...${NC}"
-    az containerapp update --name "archon-api" --resource-group "$RG" --image "$ACR_SERVER/archon-api:$TAG"
+    az containerapp update --name "archon-api" --resource-group "$RG" \
+        --image "$ACR_SERVER/archon-api:$TAG" \
+        --set-env-vars \
+            "ARCHON_AUTH_REQUIRED=1" \
+            "ARCHON_DB_PATH=/app/data/archon_memory.db" \
+            "ARCHON_SQLITE_JOURNAL_MODE=DELETE"
+    ensure_api_storage
     sync_env_vars "archon-api"
     echo -e "${GREEN}✅ archon-api updated: https://$API_FQDN${NC}\n"
 }

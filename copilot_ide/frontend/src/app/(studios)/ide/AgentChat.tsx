@@ -11,18 +11,22 @@ import { ConformancePanel } from './ConformancePanel';
 /* -- Agent chat panel - */
 export function AgentChat() {
   const {
+    activeChatThreadId,
     activeTab,
     agentEdits,
     agentInput,
     agentInputRef,
+    handleDeleteChatThread,
     handleNewChat,
     handleRetryAgentMessage,
+    handleSelectChatThread,
     handleStopAgent,
     agentLoading,
     agentMessages,
     apiBase,
     autoApplyEdits,
     chatScrollRef,
+    chatThreads,
     contextFiles,
     fetchApiKeyStatus,
     handleAddContextFile,
@@ -37,11 +41,14 @@ export function AgentChat() {
     handleSendAgentMessage,
     handleUndoAgentTurn,
     includeFileContext,
+    loadingChatHistory,
     openTabs,
     permissionMode,
     revertAgentEdit,
     rightPanelTab,
     setRightPanelTab,
+    setShowChatHistory,
+    showChatHistory,
     isDraggingOverChat,
     knowledgeGraphData,
     models,
@@ -117,16 +124,106 @@ export function AgentChat() {
             )}
           </button>
           {rightPanelTab === 'agent' && (
-            <button
-              onClick={handleNewChat}
-              title="New chat"
-              aria-label="New chat"
-              className="px-2.5 text-fg-subtle hover:text-fg-soft hover:bg-surface/60 border-l border-line-subtle cursor-pointer flex items-center justify-center flex-shrink-0"
-            >
-              <Icons.Trash />
-            </button>
+            <>
+              <button
+                onClick={() => setShowChatHistory(!showChatHistory)}
+                title="Saved chat history"
+                aria-label="Saved chat history"
+                aria-pressed={showChatHistory}
+                className={`px-2.5 border-l border-line-subtle cursor-pointer flex items-center gap-1 flex-shrink-0 transition-colors ${
+                  showChatHistory
+                    ? 'text-accent-fg bg-surface font-semibold'
+                    : 'text-fg-subtle hover:text-fg-soft hover:bg-surface/60'
+                }`}
+              >
+                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+                  <path d="M3 3v5h5" />
+                  <path d="M12 7v5l3 2" />
+                </svg>
+                {chatThreads.length > 0 && (
+                  <span className="text-[10px] tabular-nums">{chatThreads.length}</span>
+                )}
+              </button>
+              <button
+                onClick={handleNewChat}
+                title="New chat (saves current thread to History)"
+                aria-label="New chat"
+                className="px-2.5 text-fg-subtle hover:text-fg-soft hover:bg-surface/60 border-l border-line-subtle cursor-pointer flex items-center justify-center flex-shrink-0"
+              >
+                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <line x1="12" y1="5" x2="12" y2="19" />
+                  <line x1="5" y1="12" x2="19" y2="12" />
+                </svg>
+              </button>
+            </>
           )}
         </div>
+
+        {/* Inline Saved Chat History Drawer */}
+        {rightPanelTab === 'agent' && showChatHistory && (
+          <div className="bg-canvas border-b border-line-subtle max-h-[260px] flex flex-col flex-shrink-0 select-text">
+            <div className="px-3 py-2 flex items-center justify-between border-b border-line-subtle text-xs">
+              <span className="font-mono font-semibold text-fg-muted">Chat History</span>
+              <button
+                type="button"
+                onClick={handleNewChat}
+                className="px-2 py-0.5 rounded-control border border-line text-accent-fg hover:bg-surface cursor-pointer font-mono"
+              >
+                + New chat
+              </button>
+            </div>
+            <div className="overflow-y-auto custom-scrollbar divide-y divide-line-subtle/60">
+              {loadingChatHistory ? (
+                <div className="px-3 py-4 text-xs text-fg-subtle font-mono">Loading history…</div>
+              ) : chatThreads.length === 0 ? (
+                <div className="px-3 py-4 text-xs text-fg-subtle font-mono">No saved chats for this repository yet.</div>
+              ) : (
+                chatThreads.map(thread => {
+                  const active = thread.id === activeChatThreadId;
+                  const relDate = new Date(thread.updated_at * 1000).toLocaleString([], {
+                    month: 'short',
+                    day: 'numeric',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  });
+                  return (
+                    <div
+                      key={thread.id}
+                      className={`px-3 py-2 flex items-start justify-between gap-2 transition-colors ${
+                        active ? 'bg-selected/70' : 'hover:bg-surface/80'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => void handleSelectChatThread(thread.id)}
+                        className="flex-1 min-w-0 text-left cursor-pointer"
+                      >
+                        <div className={`text-xs font-medium truncate ${active ? 'text-accent-fg' : 'text-fg-soft'}`}>
+                          {thread.title}
+                        </div>
+                        <div className="text-[10px] font-mono text-fg-subtle mt-0.5 flex items-center gap-2">
+                          <span>{thread.message_count} msg</span>
+                          <span>·</span>
+                          <span>{relDate}</span>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteChatThread(thread.id)}
+                        title="Delete chat thread"
+                        aria-label={`Delete ${thread.title}`}
+                        className="p-1 text-fg-subtle hover:text-danger-fg cursor-pointer flex-shrink-0"
+                      >
+                        <Icons.Trash />
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        )}
 
         {/* Conformance overlay keeps AgentChat mounted underneath so chat history is preserved */}
         {rightPanelTab === 'conformance' && (

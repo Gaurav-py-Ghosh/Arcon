@@ -1,10 +1,11 @@
 "use client";
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Link, { useLinkStatus } from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { RouteDial } from '../components/ui/RouteDial';
-import { Icons } from '../components/ui/Icons';
+import { useFeedback } from '../components/ui/Feedback';
+import { useAuth } from './AuthContext';
 import { ServiceStatus } from './ServiceStatus';
 import { SoundToggle } from './SoundProvider';
 import { usePaletteShortcut } from './CommandPalette';
@@ -37,9 +38,141 @@ function NavPending({ label }: { label: string }) {
 }
 
 /* ── Top Universal Header & Studio Nav ─────────────────────── */
+function AccountMenu() {
+  const { user, authRequired, isBypass, memorySummary, refreshMemory, clearMemory, logout } = useAuth();
+  const { confirmDialog, toast } = useFeedback();
+  const [open, setOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    void refreshMemory();
+    const onOutside = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    window.addEventListener('mousedown', onOutside);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onOutside);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [open, refreshMemory]);
+
+  if (!user || !authRequired) return null;
+
+  const initials = (user.display_name || user.username || 'U')
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map(part => part[0]?.toUpperCase() || '')
+    .join('') || 'U';
+  const label = isBypass ? 'Local' : user.username;
+
+  const handleClear = async () => {
+    setOpen(false);
+    const ok = await confirmDialog({
+      title: 'Clear persistent memory?',
+      body: 'This removes your saved chat history, recent repositories, open tab lists, and studio snapshots from this account.',
+      confirmLabel: 'Clear memory',
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await clearMemory();
+      toast({ tone: 'success', title: 'Persistent memory cleared' });
+    } catch {
+      toast({ tone: 'error', title: 'Could not clear memory' });
+    }
+  };
+
+  return (
+    <div ref={containerRef} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen(v => !v)}
+        aria-expanded={open}
+        aria-haspopup="menu"
+        title={`Signed in as ${user.display_name || user.username}`}
+        className="flex items-center gap-1.5 pl-1 pr-2 py-0.5 rounded-full border border-line-subtle bg-surface hover:border-line-strong text-xs text-fg-soft hover:text-fg-strong transition-colors cursor-pointer"
+      >
+        <span className="w-5 h-5 rounded-full bg-raised border border-line text-[10px] font-mono font-semibold text-accent-fg flex items-center justify-center">
+          {initials}
+        </span>
+        <span className="hidden sm:inline max-w-[96px] truncate font-mono">{label}</span>
+      </button>
+
+      {open && (
+        <div
+          role="menu"
+          className="absolute right-0 mt-2 w-64 bg-surface border border-line-strong rounded-dialog shadow-raised p-3 z-50 space-y-3"
+        >
+          <div className="min-w-0 border-b border-line-subtle pb-2.5">
+            <div className="text-sm font-medium text-fg-strong truncate">
+              {user.display_name || user.username}
+            </div>
+            <div className="text-xs font-mono text-fg-muted truncate">@{user.username}</div>
+            <div className="text-xs text-fg-subtle truncate mt-0.5">{user.email}</div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-1.5 text-center">
+            <div className="bg-canvas border border-line-subtle rounded-control py-1.5 px-1">
+              <div className="text-sm font-mono font-semibold text-fg-strong tabular-nums">
+                {memorySummary?.thread_count ?? 0}
+              </div>
+              <div className="text-[10px] text-fg-subtle">Chats</div>
+            </div>
+            <div className="bg-canvas border border-line-subtle rounded-control py-1.5 px-1">
+              <div className="text-sm font-mono font-semibold text-fg-strong tabular-nums">
+                {memorySummary?.recent_projects_count ?? 0}
+              </div>
+              <div className="text-[10px] text-fg-subtle">Repos</div>
+            </div>
+            <div className="bg-canvas border border-line-subtle rounded-control py-1.5 px-1">
+              <div className="text-sm font-mono font-semibold text-fg-strong tabular-nums">
+                {memorySummary?.studio_snapshots_count ?? 0}
+              </div>
+              <div className="text-[10px] text-fg-subtle">Studios</div>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-1 border-t border-line-subtle pt-2">
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => void handleClear()}
+              className="w-full text-left px-2.5 py-1.5 text-xs text-fg-muted hover:text-danger-fg hover:bg-danger/10 rounded-control transition-colors cursor-pointer"
+            >
+              Clear persistent memory
+            </button>
+            {!isBypass && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setOpen(false);
+                  void logout();
+                }}
+                className="w-full text-left px-2.5 py-1.5 text-xs text-fg-soft hover:text-fg-strong hover:bg-raised rounded-control transition-colors cursor-pointer"
+              >
+                Sign out
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function StudioHeader() {
   const pathname = usePathname();
   const router = useRouter();
+  const { logout } = useAuth();
   const openPalette = useOpenCommandPalette();
   const shortcut = usePaletteShortcut();
   const runner = useRunner();
@@ -55,6 +188,7 @@ export function StudioHeader() {
 
   useCommand('settings.discord', { run: () => router.push('/discord') });
   useCommand('settings.toggleEval', { run: toggleEvalPref });
+  useCommand('account.signOut', { run: () => void logout() });
 
   useEffect(() => {
     setEvalPref(readEvalPref());
@@ -103,7 +237,7 @@ export function StudioHeader() {
     pathname.startsWith('/evaluation') ||
     (runner.status === 'online' && Boolean(runner.info.eval_mode));
 
-  if (!pathname || pathname === '/' || pathname === '/index.html') return null;
+  if (!pathname || pathname === '/' || pathname === '/index.html' || pathname === '/login' || pathname.startsWith('/login/')) return null;
 
   const studios = showEvalStudios ? [...CORE_STUDIOS, ...EVAL_STUDIOS] : CORE_STUDIOS;
 
@@ -187,6 +321,7 @@ export function StudioHeader() {
           </button>
           <SoundToggle />
           <ServiceStatus appVersion={APP_VERSION} />
+          <AccountMenu />
         </div>
       </div>
     </header>

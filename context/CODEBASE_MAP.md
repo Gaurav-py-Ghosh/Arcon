@@ -87,9 +87,13 @@ File-by-file navigation index for Archon on branch `main`. Update this file when
   - [terminal.py](file:///home/zelvis/Projects/Archon/copilot_ide/services/orchestrator_service/app/routers/terminal.py) (`/api/terminal/exec`)
   - [github.py](file:///home/zelvis/Projects/Archon/copilot_ide/services/orchestrator_service/app/routers/github.py) (`/api/github/*`)
   - [agent.py](file:///home/zelvis/Projects/Archon/copilot_ide/services/orchestrator_service/app/routers/agent.py) (`/api/generate`, `/api/models`)
+  - [auth.py](file:///home/zelvis/Projects/Archon/copilot_ide/services/orchestrator_service/app/routers/auth.py) (`/api/auth/*`: register, login, logout, me, status, profile)
+  - [memory.py](file:///home/zelvis/Projects/Archon/copilot_ide/services/orchestrator_service/app/routers/memory.py) (`/api/memory/*`: per-user persistent state, recent repos/tabs, chat threads, studio snapshots)
   - [cloud_models.py](file:///home/zelvis/Projects/Archon/copilot_ide/services/orchestrator_service/app/routers/cloud_models.py) (`/api/cloud/models`)
   - [conformance.py](file:///home/zelvis/Projects/Archon/copilot_ide/services/orchestrator_service/app/routers/conformance.py) (`/api/conformance/*`, mounted cleanly via `conformance.studio.api`)
 - `services/` — Business helpers & hosted SCIP fallback:
+  - [memory_db.py](file:///home/zelvis/Projects/Archon/copilot_ide/services/orchestrator_service/app/services/memory_db.py) — Embedded SQLite store (`users`, `sessions`, `user_memory`, `recent_projects`, `chat_threads`, `studio_snapshots`) with `scrypt` password hashing and hashed session tokens.
+  - [auth_deps.py](file:///home/zelvis/Projects/Archon/copilot_ide/services/orchestrator_service/app/services/auth_deps.py) — Pure ASGI `AuthGuardMiddleware` (SSE-safe, CORS-safe) + `require_user` dependency (`ARCHON_AUTH_REQUIRED=0` local bypass).
   - [workspace_paths.py](file:///home/zelvis/Projects/Archon/copilot_ide/services/orchestrator_service/app/services/workspace_paths.py) — Workspace path normalization & containment validation.
   - [llm_providers.py](file:///home/zelvis/Projects/Archon/copilot_ide/services/orchestrator_service/app/services/llm_providers.py) — OpenAI, Anthropic, Gemini, and Ollama SSE streaming/listing helpers.
   - [knowledge_graph.py](file:///home/zelvis/Projects/Archon/copilot_ide/services/orchestrator_service/app/services/knowledge_graph.py) — Hosted SCIP extractor & lexical BM25-style fallback (`extract_scip_with_fallback`, `local_fallback_search`, `build_graph_payload`).
@@ -114,7 +118,10 @@ File-by-file navigation index for Archon on branch `main`. Update this file when
 
 ### `copilot_ide/frontend/src/app/(studios)/` — Studio Routes
 - `page.tsx`, `ArchonHome.tsx` — Sanctuary Home (`/`) with interactive ASCII David canvas, minimal prompt bar, and slash routing (`/gen`, `/conf`, `/edit`, `/discord`).
-- `StudioHeader.tsx`, `SoundProvider.tsx`, `ServiceStatus.tsx`, `CommandPalette.tsx`, `ModelsContext.tsx`, `layout.tsx` — Shared top navigation shell (3 core studios + Discord status pill + subtle sound mute toggle via `src/lib/soundEngine.ts` + compact `Ctrl+K` palette + minimal service health dot; hidden on `/`).
+- `StudioHeader.tsx`, `AuthContext.tsx`, `SoundProvider.tsx`, `ServiceStatus.tsx`, `CommandPalette.tsx`, `ModelsContext.tsx`, `layout.tsx` — Shared top navigation shell (3 core studios + Discord status pill + account menu with persistent memory summary/clear/sign-out + subtle sound mute toggle via `src/lib/soundEngine.ts` + compact `Ctrl+K` palette + minimal service health dot; hidden on `/` and `/login`).
+- `login/page.tsx` — Dedicated Sign In / Create Account gate backed by `/api/auth/*`.
+- `src/lib/auth.ts` — Bearer token storage, idempotent `window.fetch` interceptor, per-user cache clearing, and auth API client.
+- `src/lib/memory.ts` — Per-user persistent memory types, pure helpers, and `/api/memory/*` client.
 - `src/lib/slashCommands.ts` — Pure slash-command router (`resolveSlashInput`, `applySlashSideEffects`, `SLASH_HINTS`).
 - `src/lib/evalPref.ts` — Browser preference helper toggling Evaluation & Ask studio tabs (`readEvalPref`, `writeEvalPref`).
 - `ide/` — Code Editor studio (`page.tsx`, `Sidebar.tsx`, `EditorPane.tsx`, `editorPrefs.ts`, `AgentChat.tsx`, `IdeDialogs.tsx`, `TerminalPanel.tsx`, `ConformancePanel.tsx`, `useIdeStore.ts`).

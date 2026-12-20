@@ -1,10 +1,11 @@
 "use client";
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { API_BASE } from '@/lib/api';
+import { useAuth } from './AuthContext';
 
 /* ── Model selection shared by Ask and the IDE ─────────────────
  * Lives in the studios layout, so the choice survives switching routes
- * and persists back to ~/.archon/config.toml via /api/platform/config.
+ * and persists back to ~/.archon/config.toml and per-user SQLite memory.
  */
 interface ModelsState {
   models: string[];
@@ -18,6 +19,7 @@ interface ModelsState {
 const ModelsContext = createContext<ModelsState | null>(null);
 
 export function ModelsProvider({ children }: { children: React.ReactNode }) {
+  const { user, loading: authLoading, authRequired, memory, updateMemory } = useAuth();
   const [models, setModels] = useState<string[]>(["gemma3:4b", "gemma3:12b", "codellama:7b-instruct"]);
   const [selectedModel, setSelectedModelState] = useState<string>("gemma3:4b");
   const [comparisonModel, setComparisonModel] = useState<string>("codellama:7b-instruct");
@@ -30,11 +32,17 @@ export function ModelsProvider({ children }: { children: React.ReactNode }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ active_model: m }),
       }).catch(() => {});
+      if (user) {
+        void updateMemory({ selected_model: m });
+      }
     }
   };
 
-  // Resilient model list loading with automatic retry
+  // Resilient model list loading with automatic retry (waits for auth when required)
+  const canFetch = !authLoading && (Boolean(user) || !authRequired);
+  const rememberedModel = memory?.selected_model || '';
   useEffect(() => {
+    if (!canFetch) return;
     let isMounted = true;
 
     const fetchModels = async (retries = 3) => {
@@ -44,10 +52,13 @@ export function ModelsProvider({ children }: { children: React.ReactNode }) {
         const data = await res.json();
         if (isMounted && data.models && data.models.length > 0) {
           setModels(data.models);
-          const preferred =
+          const userPreferred =
+            rememberedModel && data.models.includes(rememberedModel) ? rememberedModel : null;
+          const serverPreferred =
             data.active_model && data.active_model !== 'auto' && data.models.includes(data.active_model)
               ? data.active_model
               : null;
+          const preferred = userPreferred || serverPreferred;
           setSelectedModelState(prev =>
             preferred || (prev && data.models.includes(prev) ? prev : data.models[0])
           );
@@ -67,7 +78,7 @@ export function ModelsProvider({ children }: { children: React.ReactNode }) {
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [canFetch, rememberedModel]);
 
   return (
     <ModelsContext.Provider

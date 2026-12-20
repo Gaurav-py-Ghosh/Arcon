@@ -70,6 +70,7 @@ services:
       - ../cli:/app/cli:ro
       - ../test_codebases:/archon_repo/test_codebases:ro
       - ./services/orchestrator_service/app:/app/app
+      - archon_data:/app/data
       # Host user folders for external repo scanning. Override via HOST_USERS_DIR in .env (defaults to $HOME on Linux/macOS/WSL, C:\Users on Windows)
       - ${HOST_USERS_DIR:-${HOME:-C:\Users}}:/mnt/c/Users:ro
     env_file:
@@ -104,6 +105,8 @@ services:
       - LANGSMITH_PROJECT=${LANGSMITH_PROJECT:-archon}
       - LANGSMITH_TRACING_V2=${LANGSMITH_TRACING_V2:-}
       - LANGSMITH_TRACING=${LANGSMITH_TRACING:-}
+      - ARCHON_DB_PATH=/app/data/archon_memory.db
+      - ARCHON_AUTH_REQUIRED=${ARCHON_AUTH_REQUIRED:-0}
       - PYTHONUNBUFFERED=1
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -234,6 +237,8 @@ services:
       - ../experiments/classifier_eval/gpu:/gpu:ro
 
 volumes:
+  archon_data:
+    driver: local
   rag_data:
     driver: local
   rag_hf_cache:

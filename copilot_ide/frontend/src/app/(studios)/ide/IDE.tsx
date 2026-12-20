@@ -8,7 +8,9 @@ import SourcegraphIndexDrawer from '../../components/workspace/SourcegraphIndexD
 import GitHubOpenModal from '../../components/workspace/GitHubOpenModal';
 import AutoForkPromptModal from '../../components/workspace/AutoForkPromptModal';
 import { useModels } from '../ModelsContext';
+import { useAuth } from '../AuthContext';
 import { API_BASE } from '@/lib/api';
+import { normalizeProjectKey } from '@/lib/memory';
 import { githubFetch } from '@/lib/github';
 import { saveGitHubToken, takeLegacyToken } from '@/lib/runner';
 import { useRunner } from '../../components/workspace/useRunner';
@@ -31,6 +33,7 @@ import { clampFontSize, DEFAULT_EDITOR_PREFS } from './editorPrefs';
 
 /* -- VS Code Style Archon Agent IDE Workspace ---------------- */
 function VSCodeAgentIDE(props: IdeProps) {
+  const { recordProjectOpen } = useAuth();
   const store = useIdeStore();
   const base = { ...props, ...store };
   const apiKeys = useApiKeys(base);
@@ -404,6 +407,15 @@ function VSCodeAgentIDE(props: IdeProps) {
             setCurrentProjectPath(clonedPath);
             writeLastProject(clonedPath);
           }
+          void recordProjectOpen({
+            project_key: normalizeProjectKey(clonedPath || '', info.full_name),
+            project_path: clonedPath || info.full_name,
+            project_name: info.full_name,
+            kind: 'github',
+            git_branch: branch,
+            github_meta: { ...info, branch },
+            set_as_last: true,
+          });
         }}
         onForkNeeded={(info, token) => {
           setGithubRepoInfo(info);
@@ -440,6 +452,15 @@ function VSCodeAgentIDE(props: IdeProps) {
                 setCurrentProjectPath(p);
                 writeLastProject(p);
               }
+              void recordProjectOpen({
+                project_key: normalizeProjectKey(p || '', data.repo_info.full_name),
+                project_path: p || data.repo_info.full_name,
+                project_name: data.repo_info.full_name,
+                kind: 'github',
+                git_branch: data.branch,
+                github_meta: { ...data.repo_info, branch: data.branch },
+                set_as_last: true,
+              });
             }
           } catch (e) {
             console.error("Failed to open forked repository", e);
@@ -466,6 +487,15 @@ function VSCodeAgentIDE(props: IdeProps) {
                   setCurrentProjectPath(p);
                   writeLastProject(p);
                 }
+                void recordProjectOpen({
+                  project_key: normalizeProjectKey(p || '', data.repo_info.full_name),
+                  project_path: p || data.repo_info.full_name,
+                  project_name: data.repo_info.full_name,
+                  kind: 'github',
+                  git_branch: data.branch,
+                  github_meta: { ...data.repo_info, branch: data.branch },
+                  set_as_last: true,
+                });
               }
             } catch (e) {
               console.error("Failed to open read-only repository", e);

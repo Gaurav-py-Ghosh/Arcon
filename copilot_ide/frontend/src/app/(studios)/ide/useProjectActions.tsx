@@ -1,8 +1,10 @@
 "use client";
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { readLastProject, writeLastProject } from './lastProject';
 import { useFeedback } from '../../components/ui/Feedback';
 import { errorDetail } from '@/lib/api';
+import { normalizeProjectKey, mergeRecentProjectPaths } from '@/lib/memory';
+import { useAuth } from '../AuthContext';
 import type { IdeProps } from './IdeContext';
 import type { IdeStore } from './useIdeStore';
 import type { ApiKeysApi } from './useApiKeys';
@@ -12,15 +14,19 @@ import { mapSessionMarkers, sessionMatchesProject } from './violationUtils';
 /* -- Workspace: open project, recent list, file tree, create/rename/delete, quick-open file list - */
 export function useProjectActions(ide: IdeProps & IdeStore & ApiKeysApi & EditorApi) {
   const { toast, confirmDialog } = useFeedback();
+  const { user, memory, recentProjects: userRecentProjects, recordProjectOpen, saveTabsForProject } = useAuth();
+  const tabsRestoredRef = useRef<string>('');
   const {
     activeTabPath,
     apiBase,
     currentProjectPath,
     fetchApiKeyStatus,
+    githubRepoInfo,
     handleOpenFile,
     inlineCreateName,
     inlineCreateState,
     isGitHubWorkspace,
+    openTabs,
     quickOpenInputRef,
     renameTarget,
     renameValue,
@@ -69,6 +75,45 @@ export function useProjectActions(ide: IdeProps & IdeStore & ApiKeysApi & Editor
     setViolationMarkers([]);
   };
 
+  const restoreProjectTabs = async (projectKey: string, fallbackReadme: boolean) => {
+    const savedRecord = userRecentProjects.find(r => r.project_key === projectKey);
+    const savedTabs = (savedRecord?.open_tabs || []).filter(p => p && !p.startsWith('local://'));
+    if (savedTabs.length > 0) {
+      const opened: string[] = [];
+      for (const tabPath of savedTabs.slice(0, 12)) {
+        const res = await handleOpenFile(tabPath);
+        if (res) opened.push(res);
+      }
+      const preferredActive = savedRecord?.active_tab_path;
+      if (preferredActive && opened.includes(preferredActive)) {
+        await handleOpenFile(preferredActive);
+      }
+      tabsRestoredRef.current = projectKey;
+      return;
+    }
+
+    tabsRestoredRef.current = projectKey;
+    if (fallbackReadme) {
+      setTimeout(async () => {
+        try {
+          const readmeRes = await fetch(`${apiBase}/api/workspace/file?path=README.md`);
+          if (readmeRes.ok) {
+            const fileData = await readmeRes.json();
+            const newTab = {
+              path: fileData.path,
+              name: fileData.filename,
+              content: fileData.content,
+              original: fileData.content
+            };
+            setOpenTabs([newTab]);
+            setActiveTabPath(fileData.path);
+            setEditorContent(fileData.content);
+          }
+        } catch (err) {}
+      }, 150);
+    }
+  };
+
   const handleOpenProject = async (targetPath: string, shouldCreate: boolean = false, { quiet = false, openReadme = true } = {}) => {
     if (!targetPath.trim()) return;
     try {
@@ -82,18 +127,22 @@ export function useProjectActions(ide: IdeProps & IdeStore & ApiKeysApi & Editor
         setCurrentProjectName(data.current_project);
         setCurrentProjectPath(data.project_path);
         setGitBranch(data.git_branch || 'main');
-        setRecentProjects(data.recent_projects || []);
+        setRecentProjects(mergeRecentProjectPaths(userRecentProjects, data.recent_projects || []));
+        let projectKind: 'local' | 'github' = 'local';
+        let ghFullName: string | null = null;
         if (!data.project_path?.includes('test_codebases/imported')) {
           setIsGitHubWorkspace(false);
           setGithubRepoInfo(null);
         } else {
+          projectKind = 'github';
           setIsGitHubWorkspace(true);
           const parts = (data.current_project || '').split('__');
           if (parts.length === 2) {
+            ghFullName = `${parts[0]}/${parts[1]}`;
             setGithubRepoInfo({
               owner: parts[0],
               repo: parts[1],
-              full_name: `${parts[0]}/${parts[1]}`,
+              full_name: ghFullName,
               default_branch: data.git_branch || 'main',
               can_push: false,
               is_fork: false,
@@ -106,7 +155,20 @@ export function useProjectActions(ide: IdeProps & IdeStore & ApiKeysApi & Editor
         setActiveTabPath('');
         setEditorContent('');
         editorStates.current.clear();
+        tabsRestoredRef.current = '';
         setTerminals(prev => prev.map(t => ({ ...t, cwd: data.project_path })));
+
+        const projectKey = normalizeProjectKey(data.project_path, ghFullName);
+        if (user) {
+          void recordProjectOpen({
+            project_key: projectKey,
+            project_path: data.project_path,
+            project_name: data.current_project,
+            kind: projectKind,
+            git_branch: data.git_branch || 'main',
+            set_as_last: true,
+          });
+        }
         
         // Refresh File Explorer Tree immediately
         const treeRes = await fetch(`${apiBase}/api/workspace/tree`);
@@ -116,24 +178,8 @@ export function useProjectActions(ide: IdeProps & IdeStore & ApiKeysApi & Editor
         }
         await syncSessionMarkers(data.project_path);
 
-        // Open README.md if present
-        if (openReadme) setTimeout(async () => {
-          try {
-            const readmeRes = await fetch(`${apiBase}/api/workspace/file?path=README.md`);
-            if (readmeRes.ok) {
-              const fileData = await readmeRes.json();
-              const newTab = {
-                path: fileData.path,
-                name: fileData.filename,
-                content: fileData.content,
-                original: fileData.content
-              };
-              setOpenTabs([newTab]);
-              setActiveTabPath(fileData.path);
-              setEditorContent(fileData.content);
-            }
-          } catch (err) {}
-        }, 150);
+        // Restore saved tabs for this project, falling back to README.md
+        await restoreProjectTabs(projectKey, openReadme);
       } else {
         const detail = errorDetail(await res.text());
         if (!quiet) toast({
@@ -238,7 +284,7 @@ export function useProjectActions(ide: IdeProps & IdeStore & ApiKeysApi & Editor
       setCurrentProjectName(data.current_project);
       setCurrentProjectPath(data.project_path);
       setGitBranch(data.git_branch || 'main');
-      setRecentProjects(data.recent_projects || []);
+      setRecentProjects(mergeRecentProjectPaths(userRecentProjects, data.recent_projects || []));
       setIsGitHubWorkspace(false);
       setGithubRepoInfo(null);
       setShowOpenProjectModal(false);
@@ -246,8 +292,19 @@ export function useProjectActions(ide: IdeProps & IdeStore & ApiKeysApi & Editor
       setActiveTabPath('');
       setEditorContent('');
       editorStates.current.clear();
+      tabsRestoredRef.current = data.project_path;
       setTerminals(prev => prev.map(t => ({ ...t, cwd: data.project_path })));
       writeLastProject(data.project_path);
+      if (user) {
+        void recordProjectOpen({
+          project_key: normalizeProjectKey(data.project_path),
+          project_path: data.project_path,
+          project_name: data.current_project,
+          kind: 'uploaded',
+          git_branch: data.git_branch || 'main',
+          set_as_last: true,
+        });
+      }
 
       const treeRes = await fetch(`${apiBase}/api/workspace/tree`);
       if (treeRes.ok) {
@@ -299,14 +356,15 @@ export function useProjectActions(ide: IdeProps & IdeStore & ApiKeysApi & Editor
       ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname) &&
       window.location.port !== '3000' &&
       window.location.port !== '';
-    const projectPath = currentProjectPath || linked || (isUnifiedOrigin ? '' : readLastProject());
+    const rememberedPath = memory?.last_project_path || '';
+    const projectPath = currentProjectPath || linked || rememberedPath || (isUnifiedOrigin ? '' : readLastProject());
     setLoadingTree(true);
     try {
       const projRes = await fetch(`${apiBase}/api/workspace/projects`);
       setWorkspaceError(projRes.ok ? null : `The workspace service answered ${projRes.status}. ${errorDetail(await projRes.clone().text())}`);
       if (projRes.ok) {
         const projData = await projRes.json();
-        setRecentProjects(projData.recent_projects || []);
+        setRecentProjects(mergeRecentProjectPaths(userRecentProjects, projData.recent_projects || []));
 
         if (projectPath && projData.project_path !== projectPath) {
           // The service restarted or switched folders since this project was opened: reopen it.
@@ -322,14 +380,16 @@ export function useProjectActions(ide: IdeProps & IdeStore & ApiKeysApi & Editor
           setCurrentProjectPath(projData.project_path || activePath);
           setGitBranch(projData.git_branch || 'main');
           setTerminals(prev => prev.map(t => ({ ...t, cwd: projData.project_path || t.cwd })));
+          let ghFullName: string | null = null;
           if (projData.project_path?.includes('test_codebases/imported')) {
             setIsGitHubWorkspace(true);
             const parts = (projData.current_project || '').split('__');
             if (parts.length === 2) {
+              ghFullName = `${parts[0]}/${parts[1]}`;
               setGithubRepoInfo({
                 owner: parts[0],
                 repo: parts[1],
-                full_name: `${parts[0]}/${parts[1]}`,
+                full_name: ghFullName,
                 default_branch: projData.git_branch || 'main',
                 can_push: false,
                 is_fork: false,
@@ -345,6 +405,13 @@ export function useProjectActions(ide: IdeProps & IdeStore & ApiKeysApi & Editor
           }
 
           await syncSessionMarkers(projData.project_path || activePath);
+
+          const pKey = normalizeProjectKey(projData.project_path || activePath, ghFullName);
+          if (tabsRestoredRef.current !== pKey && !ide.deepLink?.file && openTabs.length === 0) {
+            await restoreProjectTabs(pKey, false);
+          } else if (!tabsRestoredRef.current) {
+            tabsRestoredRef.current = pKey;
+          }
         }
       }
     } catch (e) {
@@ -357,6 +424,23 @@ export function useProjectActions(ide: IdeProps & IdeStore & ApiKeysApi & Editor
   useEffect(() => {
     if (currentProjectPath) writeLastProject(currentProjectPath);
   }, [currentProjectPath]);
+
+  // Persist open tabs and active tab per user & project (debounced)
+  const currentProjectKey = normalizeProjectKey(
+    currentProjectPath,
+    isGitHubWorkspace ? githubRepoInfo?.full_name : undefined,
+  );
+  useEffect(() => {
+    if (!user || !currentProjectKey || tabsRestoredRef.current !== currentProjectKey) return;
+    const timer = setTimeout(() => {
+      const persistedPaths = openTabs
+        .map(t => t.path)
+        .filter(p => p && !p.startsWith('local://'));
+      const activeToSave = activeTabPath && !activeTabPath.startsWith('local://') ? activeTabPath : '';
+      void saveTabsForProject(currentProjectKey, persistedPaths, activeToSave);
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [user, currentProjectKey, openTabs, activeTabPath, saveTabsForProject]);
 
   useEffect(() => {
     fetchProjectsAndTree();

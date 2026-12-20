@@ -570,7 +570,9 @@ def cli_alias_command():
 @click.option("--eval", "eval_mode", is_flag=True, help="Expose Ask (RAG) and Evaluation tabs in the Web UI.")
 @click.option("--dev", "dev_mode", is_flag=True, help="Run Next.js dev server (:3000) with hot reload alongside native API.")
 @click.option("--no-open", is_flag=True, help="Start server without opening a browser tab.")
-def ui_command(target: str, port: int, eval_mode: bool, dev_mode: bool, no_open: bool):
+@click.option("--no-auth", is_flag=True, help="Bypass the Web UI login wall locally (sets ARCHON_AUTH_REQUIRED=0).")
+@click.option("--require-auth", is_flag=True, help="Enable the Web UI login wall locally (sets ARCHON_AUTH_REQUIRED=1).")
+def ui_command(target: str, port: int, eval_mode: bool, dev_mode: bool, no_open: bool, no_auth: bool, require_auth: bool):
     """Boot the native single-port Archon Web Studio & Editor on a project folder (zero Docker)."""
     from pathlib import Path
     from cli.ui_server import serve_ui
@@ -578,6 +580,10 @@ def ui_command(target: str, port: int, eval_mode: bool, dev_mode: bool, no_open:
     ws = Path(target).expanduser().resolve()
     if not ws.is_dir():
         raise click.ClickException(f"Target folder does not exist: {ws}")
+    if require_auth:
+        os.environ["ARCHON_AUTH_REQUIRED"] = "1"
+    elif no_auth:
+        os.environ["ARCHON_AUTH_REQUIRED"] = "0"
     serve_ui(
         workspace=ws,
         port=port,

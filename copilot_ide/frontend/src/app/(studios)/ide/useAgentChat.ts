@@ -13,16 +13,31 @@ import type { TerminalApi } from './useTerminalActions';
 import type { AgentMessage, AgentPatchItem, AgentTurnMeta, PermissionMode } from './types';
 import type { ContextFileItem } from '../../components/workspace/ContextFileChips';
 import { readChat, writeChat, WELCOME_MESSAGE } from './chatHistory';
+import {
+  deleteChatThread,
+  getChatThread,
+  listChatThreads,
+  normalizeProjectKey,
+  saveChatThread,
+} from '@/lib/memory';
+import { useAuth } from '../AuthContext';
 
 let messageCount = 0;
 const messageId = (role: string) => `${role}-${Date.now()}-${++messageCount}`;
+const newThreadId = () =>
+  typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `chat-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 const MODE_ORDER: PermissionMode[] = ['approval', 'auto_edit', 'full_auto'];
 
 /* -- Agent chat: context files, file suggestions, harness SSE, diff review & undo - */
 export function useAgentChat(ide: IdeProps & IdeStore & EditorApi & ProjectApi & TerminalApi) {
   const router = useRouter();
+  const { user: authUser, memory: authMemory, updateMemory: updateAuthMemory, refreshMemory } = useAuth();
   const pendingPromptConsumedRef = useRef(false);
+  const loadedThreadProjectRef = useRef<string>('');
   const {
+    activeChatThreadId,
     activeTab,
     activeTabPath,
     agentAbortRef,
@@ -34,6 +49,7 @@ export function useAgentChat(ide: IdeProps & IdeStore & EditorApi & ProjectApi &
     autoApplyEdits,
     chatProjectKey,
     chatScrollRef,
+    chatThreads,
     contextFiles,
     currentProjectPath,
     fetchProjectsAndTree,
@@ -50,77 +66,178 @@ export function useAgentChat(ide: IdeProps & IdeStore & EditorApi & ProjectApi &
     permissionMode,
     revertPersistedChanges,
     selectedModel,
+    setActiveChatThreadId,
     setAgentInput,
     setAgentLoading,
     setAgentMessages,
     setChatProjectKey,
+    setChatThreads,
     setContextFiles,
     setDismissedHealPreviewPaths,
     setEditorContent,
     setHealApplying,
+    setLoadingChatHistory,
     setOpenTabs,
     setPendingHealPatches,
     setPermissionMode,
+    setShowChatHistory,
     setSuggestedFiles,
     editorContent,
   } = ide;
 
   const { isGitHubWorkspace } = ide;
-  const projectKey = isGitHubWorkspace && githubRepoInfo ? `github:${githubRepoInfo.full_name}` : currentProjectPath;
+  const projectKey = normalizeProjectKey(
+    currentProjectPath,
+    isGitHubWorkspace ? githubRepoInfo?.full_name : undefined,
+  );
   if (projectKey !== chatProjectKey) {
     setChatProjectKey(projectKey);
     // Opening the first folder keeps a chat started before it; otherwise load that project's chat
     const keepCurrent = chatProjectKey === '' && agentMessages.some(m => m.role === 'user');
     setAgentMessages(readChat(projectKey) ?? (keepCurrent ? agentMessages : [WELCOME_MESSAGE]));
+    if (!keepCurrent) {
+      setActiveChatThreadId('');
+    }
   }
 
-  // Pull cross-surface CLI/Web history from <workspace>/.archon/session.json when opening a folder
+  // Hydrate persistent multi-thread chat history from SQLite per user & project
   useEffect(() => {
-    if (!currentProjectPath || isGitHubWorkspace) return;
+    if (!authUser || !projectKey) return;
+    if (loadedThreadProjectRef.current === projectKey) return;
+    loadedThreadProjectRef.current = projectKey;
     let cancelled = false;
-    fetch(`${apiBase}/api/platform/session`)
-      .then(r => (r.ok ? r.json() : null))
-      .then(data => {
+    setLoadingChatHistory(true);
+
+    listChatThreads(apiBase, projectKey)
+      .then(async (threads) => {
         if (cancelled) return;
-        const serverMsgs = data?.session?.chat_history;
-        if (Array.isArray(serverMsgs) && serverMsgs.length > 0 && !readChat(projectKey)) {
-          const restored: AgentMessage[] = serverMsgs
-            .filter((m: { role?: string; content?: string }) => m && m.role && typeof m.content === 'string')
-            .map((m: { role: string; content: string }, i: number) => ({
-              id: `session-${i}`,
-              role: m.role === 'assistant' ? 'assistant' : 'user',
-              content: m.content,
-            }));
-          if (restored.length > 0) setAgentMessages(restored);
+        setChatThreads(threads);
+        if (threads.length > 0) {
+          const detail = await getChatThread(apiBase, threads[0].id);
+          if (cancelled) return;
+          if (detail && Array.isArray(detail.messages) && detail.messages.length > 0) {
+            setActiveChatThreadId(detail.id);
+            setAgentMessages(detail.messages as unknown as AgentMessage[]);
+            return;
+          }
+        }
+        // Fallback: CLI session.json or localStorage for this project
+        setActiveChatThreadId(newThreadId());
+        if (currentProjectPath && !isGitHubWorkspace) {
+          try {
+            const sessRes = await fetch(`${apiBase}/api/platform/session`);
+            if (sessRes.ok && !cancelled) {
+              const data = await sessRes.json();
+              const serverMsgs = data?.session?.chat_history;
+              if (Array.isArray(serverMsgs) && serverMsgs.length > 0 && !readChat(projectKey)) {
+                const restored: AgentMessage[] = serverMsgs
+                  .filter((m: { role?: string; content?: string }) => m && m.role && typeof m.content === 'string')
+                  .map((m: { role: string; content: string }, i: number) => ({
+                    id: `session-${i}`,
+                    role: m.role === 'assistant' ? 'assistant' : 'user',
+                    content: m.content,
+                  }));
+                if (restored.length > 0) setAgentMessages(restored);
+              }
+            }
+          } catch {}
         }
       })
-      .catch(() => {});
+      .finally(() => {
+        if (!cancelled) setLoadingChatHistory(false);
+      });
+
     return () => { cancelled = true; };
-  }, [apiBase, currentProjectPath, isGitHubWorkspace, projectKey, setAgentMessages]);
+  }, [
+    apiBase,
+    authUser,
+    currentProjectPath,
+    isGitHubWorkspace,
+    projectKey,
+    setActiveChatThreadId,
+    setAgentMessages,
+    setChatThreads,
+    setLoadingChatHistory,
+  ]);
 
+  // Persist active chat thread to localStorage, workspace session.json, and user SQLite memory (debounced)
   useEffect(() => {
-    if (!agentLoading) {
-      writeChat(chatProjectKey, agentMessages);
-      if (currentProjectPath && !isGitHubWorkspace && chatProjectKey === currentProjectPath) {
-        const keep = agentMessages
-          .filter(m => m.id !== WELCOME_MESSAGE.id)
-          .slice(-100)
-          .map(m => ({ role: m.role, content: m.content }));
-        fetch(`${apiBase}/api/platform/session`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            workspace_path: currentProjectPath,
-            active_model: selectedModel,
-            chat_history: keep,
-          }),
-        }).catch(() => {});
-      }
+    if (agentLoading) return;
+    writeChat(chatProjectKey, agentMessages);
+    if (currentProjectPath && !isGitHubWorkspace && chatProjectKey === currentProjectPath) {
+      const keep = agentMessages
+        .filter(m => m.id !== WELCOME_MESSAGE.id)
+        .slice(-100)
+        .map(m => ({ role: m.role, content: m.content }));
+      fetch(`${apiBase}/api/platform/session`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          workspace_path: currentProjectPath,
+          active_model: selectedModel,
+          chat_history: keep,
+        }),
+      }).catch(() => {});
     }
-  }, [agentMessages, agentLoading, apiBase, chatProjectKey, currentProjectPath, isGitHubWorkspace, selectedModel]);
 
-  // Sync initial permission_mode from ~/.archon/config.toml
+    const hasUserMessage = agentMessages.some(m => m.role === 'user');
+    if (!authUser || !projectKey || !hasUserMessage) return;
+    const threadId = activeChatThreadId || newThreadId();
+    if (!activeChatThreadId) setActiveChatThreadId(threadId);
+
+    const timer = setTimeout(() => {
+      const cleanMessages = agentMessages
+        .filter(m => m.id !== WELCOME_MESSAGE.id)
+        .slice(-200)
+        .map(m => ({ ...m, status: undefined }));
+      void saveChatThread(apiBase, threadId, {
+        project_key: projectKey,
+        messages: cleanMessages as unknown as Array<Record<string, unknown>>,
+      }).then(saved => {
+        if (!saved) return;
+        setChatThreads(prev => {
+          const preview = cleanMessages.length
+            ? String(cleanMessages[cleanMessages.length - 1].content || '').replace(/\s+/g, ' ').trim().slice(0, 120)
+            : '';
+          const summary = {
+            id: saved.id,
+            project_key: saved.project_key,
+            title: saved.title,
+            message_count: saved.message_count,
+            preview,
+            created_at: saved.created_at,
+            updated_at: saved.updated_at,
+          };
+          return [summary, ...prev.filter(t => t.id !== saved.id)];
+        });
+        void refreshMemory();
+      });
+    }, 400);
+
+    return () => clearTimeout(timer);
+  }, [
+    activeChatThreadId,
+    agentLoading,
+    agentMessages,
+    apiBase,
+    authUser,
+    chatProjectKey,
+    currentProjectPath,
+    isGitHubWorkspace,
+    projectKey,
+    refreshMemory,
+    selectedModel,
+    setActiveChatThreadId,
+    setChatThreads,
+  ]);
+
+  // Sync initial permission_mode from user SQLite memory (falling back to ~/.archon/config.toml)
   useEffect(() => {
+    const memMode = authMemory?.permission_mode;
+    if (memMode === 'approval' || memMode === 'auto_edit' || memMode === 'full_auto') {
+      setPermissionMode(memMode);
+      return;
+    }
     let cancelled = false;
     fetch(`${apiBase}/api/platform/config`)
       .then(r => (r.ok ? r.json() : null))
@@ -133,7 +250,7 @@ export function useAgentChat(ide: IdeProps & IdeStore & EditorApi & ProjectApi &
       .catch(() => {});
     return () => { cancelled = true; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [apiBase]);
+  }, [apiBase, authMemory?.permission_mode]);
 
   const handleCyclePermissionMode = (explicit?: PermissionMode) => {
     const idx = MODE_ORDER.indexOf(permissionMode);
@@ -144,6 +261,9 @@ export function useAgentChat(ide: IdeProps & IdeStore & EditorApi & ProjectApi &
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ permission_mode: next }),
     }).catch(() => {});
+    if (authUser) {
+      void updateAuthMemory({ permission_mode: next });
+    }
   };
 
   // A reply still streaming for the previous project (or after leaving the IDE) is dropped
@@ -268,7 +388,40 @@ export function useAgentChat(ide: IdeProps & IdeStore & EditorApi & ProjectApi &
 
   const handleNewChat = () => {
     agentAbortRef.current?.abort();
+    setActiveChatThreadId(newThreadId());
     setAgentMessages([WELCOME_MESSAGE]);
+    setShowChatHistory(false);
+  };
+
+  const handleSelectChatThread = async (threadId: string) => {
+    if (!threadId) return;
+    agentAbortRef.current?.abort();
+    const detail = await getChatThread(apiBase, threadId);
+    if (detail && Array.isArray(detail.messages)) {
+      setActiveChatThreadId(detail.id);
+      setAgentMessages(
+        detail.messages.length > 0
+          ? (detail.messages as unknown as AgentMessage[])
+          : [WELCOME_MESSAGE],
+      );
+    }
+    setShowChatHistory(false);
+  };
+
+  const handleDeleteChatThread = async (threadId: string) => {
+    const ok = await deleteChatThread(apiBase, threadId);
+    if (!ok) return;
+    const remaining = chatThreads.filter(t => t.id !== threadId);
+    setChatThreads(remaining);
+    if (activeChatThreadId === threadId) {
+      if (remaining.length > 0) {
+        await handleSelectChatThread(remaining[0].id);
+      } else {
+        setActiveChatThreadId(newThreadId());
+        setAgentMessages([WELCOME_MESSAGE]);
+      }
+    }
+    void refreshMemory();
   };
 
   const _applyPatchesToDiskAndTabs = async (patches: AgentPatchItem[], msgId?: string) => {
@@ -582,6 +735,8 @@ export function useAgentChat(ide: IdeProps & IdeStore & EditorApi & ProjectApi &
     handleRetryAgentMessage,
     handleStopAgent,
     handleNewChat,
+    handleSelectChatThread,
+    handleDeleteChatThread,
     handleCyclePermissionMode,
     handleAcceptTurnPatches,
     handleRejectTurnPatches,

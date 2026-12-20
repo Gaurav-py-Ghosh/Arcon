@@ -120,17 +120,22 @@ def build_unified_app(
     os.environ["WORKSPACE_ROOT"] = str(resolved_ws)
     os.environ["ARCHON_NATIVE_MODE"] = "1"
     os.environ["ARCHON_EVAL_MODE"] = "1" if eval_mode else "0"
+    os.environ.setdefault("ARCHON_AUTH_REQUIRED", "0")
 
     _ensure_import_paths()
 
     from services.orchestrator_service.app.ci_approvals import router as ci_approval_router, start_ci_workspace_worker
     from services.orchestrator_service.app.routers.agent import router as agent_router
+    from services.orchestrator_service.app.routers.auth import router as auth_router
     from services.orchestrator_service.app.routers.cloud_models import router as cloud_models_router
     from services.orchestrator_service.app.routers.conformance import router as conformance_router
     from services.orchestrator_service.app.routers.github import router as github_router
     from services.orchestrator_service.app.routers.health_rag import router as health_rag_router
+    from services.orchestrator_service.app.routers.memory import router as memory_router
     from services.orchestrator_service.app.routers.terminal import router as terminal_router
     from services.orchestrator_service.app.routers.workspace import router as workspace_router
+    from services.orchestrator_service.app.services.auth_deps import AuthGuardMiddleware
+    from services.orchestrator_service.app.services.memory_db import init_db
     from services.orchestrator_service.app.services.workspace_paths import (
         add_recent_project,
         set_active_workspace_root,
@@ -138,10 +143,12 @@ def build_unified_app(
 
     set_active_workspace_root(resolved_ws)
     add_recent_project(str(resolved_ws).replace("\\", "/"))
+    init_db()
 
     @asynccontextmanager
     async def _lifespan(_app: FastAPI):
         set_active_workspace_root(resolved_ws)
+        init_db()
         try:
             subprocess.run(["git", "config", "--global", "--add", "safe.directory", "*"], check=False)
         except Exception:
@@ -175,6 +182,8 @@ def build_unified_app(
         description="Unified Archon UI, Agent IDE, Conformance Studio, ArcGen, and Local PTY Shell",
         lifespan=_lifespan,
     )
+    # Register AuthGuardMiddleware first so CORSMiddleware stays outermost (adds CORS headers to 401 & OPTIONS)
+    app.add_middleware(AuthGuardMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["*"],
@@ -182,6 +191,8 @@ def build_unified_app(
         allow_headers=["*"],
     )
 
+    app.include_router(auth_router)
+    app.include_router(memory_router)
     app.include_router(conformance_router, prefix="/api/conformance", tags=["conformance"])
     app.include_router(ci_approval_router, prefix="/api/ci/approvals", tags=["ci-approvals"])
     app.include_router(health_rag_router)

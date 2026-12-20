@@ -4,9 +4,12 @@ WORKDIR /app
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
-    WORKSPACE_ROOT=/app
+    WORKSPACE_ROOT=/app \
+    ARCHON_AUTH_REQUIRED=1 \
+    ARCHON_DB_PATH=/app/data/archon_memory.db \
+    ARCHON_SQLITE_JOURNAL_MODE=DELETE
 
-RUN apt-get update && apt-get install -y git curl && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y git curl && rm -rf /var/lib/apt/lists/* && mkdir -p /app/data
 
 COPY copilot_ide/services/orchestrator_service/requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir --retries 10 --timeout 60 -r requirements.txt

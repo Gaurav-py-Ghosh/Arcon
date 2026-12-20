@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import httpx
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from ..config import IGNORED_DIRS, RAG_SERVICE_URL, WORKSPACE_ROOT
@@ -24,6 +24,8 @@ from ..services.knowledge_graph import (
     set_active_knowledge_graph,
     set_active_scip_chunks,
 )
+from ..services.memory_db import list_recent_projects as db_list_recent_projects
+from ..services.memory_db import upsert_recent_project as db_upsert_recent_project
 from ..services.workspace_paths import (
     _find_folder_by_name,
     add_recent_project,
@@ -94,19 +96,35 @@ class RenameItemRequest(BaseModel):
 
 
 @router.get("/projects")
-def get_workspace_projects():
+def get_workspace_projects(request: Request):
     """Return current active project, recent projects list, and live git branch."""
     active = get_active_workspace_root()
+    server_recent = get_recent_projects()
+    user = getattr(request.state, "user", None)
+    if user:
+        try:
+            user_rows = db_list_recent_projects(user["id"], limit=20)
+            user_paths = [
+                str(r.get("project_path") or "").replace("\\", "/")
+                for r in user_rows
+                if r.get("kind") in ("local", "uploaded") and r.get("project_path")
+            ]
+            merged_recent = list(dict.fromkeys(user_paths + server_recent))[:20]
+        except Exception:
+            merged_recent = server_recent
+    else:
+        merged_recent = server_recent
+
     return {
         "current_project": active.name,
         "project_path": str(active).replace("\\", "/"),
         "git_branch": get_active_git_branch(active),
-        "recent_projects": get_recent_projects(),
+        "recent_projects": merged_recent,
     }
 
 
 @router.post("/open-project")
-def open_workspace_project(req: OpenProjectRequest):
+def open_workspace_project(req: OpenProjectRequest, request: Request):
     """Open any folder/directory or GitHub URL as the active IDE project root."""
     raw_p = req.path.strip()
     slug = None
@@ -117,18 +135,34 @@ def open_workspace_project(req: OpenProjectRequest):
     elif raw_p.startswith("gh:"):
         slug = raw_p[3:].strip("/")
 
+    user = getattr(request.state, "user", None)
+
     if slug:
         from conformance.studio.github_import import import_github_repo
 
         cloned_dir = import_github_repo(slug, WORKSPACE_ROOT)
         set_active_workspace_root(cloned_dir)
         normalized_path = str(cloned_dir).replace("\\", "/")
+        branch = get_active_git_branch(cloned_dir)
         add_recent_project(normalized_path)
+        if user:
+            try:
+                db_upsert_recent_project(
+                    user["id"],
+                    project_key=f"github:{slug}",
+                    project_path=normalized_path,
+                    project_name=slug,
+                    kind="github",
+                    git_branch=branch,
+                    set_as_last=True,
+                )
+            except Exception:
+                pass
         return {
             "status": "success",
             "current_project": slug,
             "project_path": normalized_path,
-            "git_branch": get_active_git_branch(cloned_dir),
+            "git_branch": branch,
             "recent_projects": get_recent_projects(),
         }
 
@@ -156,7 +190,21 @@ def open_workspace_project(req: OpenProjectRequest):
 
     set_active_workspace_root(target_path)
     normalized_path = str(target_path).replace("\\", "/")
+    branch = get_active_git_branch(target_path)
     add_recent_project(normalized_path)
+    if user:
+        try:
+            db_upsert_recent_project(
+                user["id"],
+                project_key=normalized_path,
+                project_path=normalized_path,
+                project_name=target_path.name,
+                kind="local",
+                git_branch=branch,
+                set_as_last=True,
+            )
+        except Exception:
+            pass
 
     try:
         subprocess.run(["git", "config", "--global", "--add", "safe.directory", "*"], check=False)
@@ -167,13 +215,13 @@ def open_workspace_project(req: OpenProjectRequest):
         "status": "success",
         "current_project": target_path.name,
         "project_path": normalized_path,
-        "git_branch": get_active_git_branch(target_path),
+        "git_branch": branch,
         "recent_projects": get_recent_projects(),
     }
 
 
 @router.post("/upload-folder")
-def upload_workspace_folder(req: UploadFolderRequest):
+def upload_workspace_folder(req: UploadFolderRequest, request: Request):
     """Upload a local project folder from the browser onto the hosted server as the active workspace."""
     if not req.files:
         raise HTTPException(status_code=400, detail="No text files were provided in the uploaded folder.")
@@ -236,12 +284,27 @@ def upload_workspace_folder(req: UploadFolderRequest):
 
     set_active_workspace_root(dest_dir)
     normalized_path = str(dest_dir).replace("\\", "/")
+    branch = get_active_git_branch(dest_dir)
     add_recent_project(normalized_path)
+    user = getattr(request.state, "user", None)
+    if user:
+        try:
+            db_upsert_recent_project(
+                user["id"],
+                project_key=normalized_path,
+                project_path=normalized_path,
+                project_name=raw_name or slug,
+                kind="uploaded",
+                git_branch=branch,
+                set_as_last=True,
+            )
+        except Exception:
+            pass
     return {
         "status": "success",
         "current_project": raw_name or slug,
         "project_path": normalized_path,
-        "git_branch": get_active_git_branch(dest_dir),
+        "git_branch": branch,
         "recent_projects": get_recent_projects(),
         "files_uploaded": len(valid_entries),
     }

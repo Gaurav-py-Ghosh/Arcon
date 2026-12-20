@@ -28,7 +28,7 @@ class TestWorkspaceScaffolderAndCli(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             home = root / "home"
-            with patch.dict(os.environ, {"ARCHON_HOME": str(home)}, clear=False):
+            with patch.dict(os.environ, {"ARCHON_HOME": str(home), "ARCHON_AUTH_REQUIRED": "0"}, clear=False):
                 # 1. Python + Clean via CLI
                 py_ws = root / "py_clean_app"
                 cli_res = runner.invoke(cli, ["init", str(py_ws), "-b", "clean", "-s", "python", "-n", "BillingService"])
@@ -106,7 +106,7 @@ class TestWorkspaceScaffolderAndCli(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             home = root / "home"
-            with patch.dict(os.environ, {"ARCHON_HOME": str(home)}, clear=False):
+            with patch.dict(os.environ, {"ARCHON_HOME": str(home), "ARCHON_AUTH_REQUIRED": "0"}, clear=False):
                 ws_ok = root / "ok_ws"
                 res_ok = asyncio.run(
                     init_workspace_async(
@@ -169,7 +169,7 @@ class TestPlatformInitEndpointAndArcGenSync(unittest.TestCase):
             ws = root / "invoice_ws"
             ws.mkdir()
 
-            with patch.dict(os.environ, {"ARCHON_HOME": str(home)}, clear=False):
+            with patch.dict(os.environ, {"ARCHON_HOME": str(home), "ARCHON_AUTH_REQUIRED": "0"}, clear=False):
                 app = build_unified_app(workspace=ws)
                 with TestClient(app) as client:
                     r_init = client.post(

@@ -39,7 +39,7 @@ class TestPlatformConfigAndGateway(unittest.TestCase):
             ws = root / "my_app"
             ws.mkdir()
 
-            with patch.dict(os.environ, {"ARCHON_HOME": str(home)}, clear=False):
+            with patch.dict(os.environ, {"ARCHON_HOME": str(home), "ARCHON_AUTH_REQUIRED": "0"}, clear=False):
                 cfg = PlatformConfig(active_model="vllm:qwen2.5-coder:7b")
                 cfg.roles["architect"] = "gpt-4.1"
                 cfg.local_endpoints["vllm"] = LocalEndpointConfig(
@@ -112,7 +112,7 @@ class TestPlatformConfigAndGateway(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as td:
             home = Path(td) / "home"
-            with patch.dict(os.environ, {"ARCHON_HOME": str(home)}, clear=False):
+            with patch.dict(os.environ, {"ARCHON_HOME": str(home), "ARCHON_AUTH_REQUIRED": "0"}, clear=False):
                 cfg = PlatformConfig()
                 cfg.local_endpoints["llamacpp"] = LocalEndpointConfig(
                     name="llamacpp",
@@ -159,7 +159,7 @@ class TestModelsCliAndUnifiedUiServer(unittest.TestCase):
             ws = root / "proj"
             ws.mkdir()
             runner = CliRunner()
-            with patch.dict(os.environ, {"ARCHON_HOME": str(home)}, clear=False):
+            with patch.dict(os.environ, {"ARCHON_HOME": str(home), "ARCHON_AUTH_REQUIRED": "0"}, clear=False):
                 old_cwd = os.getcwd()
                 os.chdir(ws)
                 try:
@@ -212,7 +212,7 @@ class TestModelsCliAndUnifiedUiServer(unittest.TestCase):
                 (ui_dist / "index.html").write_text("<html>root</html>", encoding="utf-8")
                 (ui_dist / "ide" / "index.html").write_text("<html>Archon IDE</html>", encoding="utf-8")
 
-            with patch.dict(os.environ, {"ARCHON_HOME": str(home)}, clear=False):
+            with patch.dict(os.environ, {"ARCHON_HOME": str(home), "ARCHON_AUTH_REQUIRED": "0"}, clear=False):
                 app = build_unified_app(workspace=ws, eval_mode=False, ui_dist=ui_dist)
                 with TestClient(app) as client:
                     r_health = client.get("/health")

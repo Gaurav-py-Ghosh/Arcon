@@ -19,7 +19,9 @@ import { ErrorState, Skeleton } from '../ui/StateViews';
 import { ArcGenLlmSettings } from './ArcGenLlmSettings';
 import { LlmSetupModal } from './LlmSetupModal';
 import { API_BASE, errorDetail, errorMessage } from '@/lib/api';
+import { getStudioSnapshot, saveStudioSnapshot, type ArchitectMemoryPayload } from '@/lib/memory';
 import { EVAL_PREF_EVENT, EVAL_PREF_KEY, readEvalPref } from '@/lib/evalPref';
+import { useAuth } from '../../(studios)/AuthContext';
 import { useCommand } from '../workspace/commandsContext';
 import { replaceQuery, type ArchitectView } from '@/lib/deepLinks';
 import { useSessionState } from '@/lib/sessionState';
@@ -144,6 +146,8 @@ function changesOf(record: IterationRecord): DiagramChanges | null {
 }
 
 export function ArcGenStudio({ apiBase, onOpenInIDE, onOpenInConformance, initialView, syncUrl = false }: ArcGenStudioProps) {
+  const { user: authUser } = useAuth();
+  const architectHydratedRef = React.useRef(false);
   // Main Studio Mode: 'elicitation' | 'direct_srs' | 'patterns_catalog' | 'qualitative_analysis'
   const [studioMode, setStudioMode] = useSessionState<'elicitation' | 'direct_srs' | 'patterns_catalog' | 'qualitative_analysis'>('arcgen:mode', 'elicitation');
 
@@ -356,6 +360,86 @@ export function ArcGenStudio({ apiBase, onOpenInIDE, onOpenInConformance, initia
     }, 2000);
     return () => clearTimeout(timer);
   }, [loadData]);
+
+  // Hydrate persistent Architect session from SQLite for the signed-in user
+  useEffect(() => {
+    if (!authUser || architectHydratedRef.current) return;
+    let cancelled = false;
+    getStudioSnapshot<ArchitectMemoryPayload>(API_BASE, 'architect')
+      .then(({ latest }) => {
+        if (cancelled) return;
+        const p = latest?.payload;
+        const hasLocalWork = Boolean(generatedArch || srsText.trim() || prompt.trim());
+        if (p && !hasLocalWork) {
+          if (p.studioMode && ['elicitation', 'direct_srs', 'patterns_catalog', 'qualitative_analysis'].includes(p.studioMode)) {
+            setStudioMode(p.studioMode as 'elicitation' | 'direct_srs' | 'patterns_catalog' | 'qualitative_analysis');
+          }
+          if (typeof p.prompt === 'string') setPrompt(p.prompt);
+          if (typeof p.srsText === 'string') setSrsText(p.srsText);
+          if (typeof p.uploadedSrsName === 'string') setUploadedSrsName(p.uploadedSrsName);
+          if (typeof p.linkedTargetCodebase === 'string') setLinkedTargetCodebase(p.linkedTargetCodebase);
+          if (p.asrSummary !== undefined) setAsrSummary(p.asrSummary as ASRSummary | null);
+          if (p.currentQuestion !== undefined) setCurrentQuestion(p.currentQuestion as QuestionItem | null);
+          if (typeof p.shouldStop === 'boolean') setShouldStop(p.shouldStop);
+          if (typeof p.readyToGenerate === 'boolean') setReadyToGenerate(p.readyToGenerate);
+          if (typeof p.stopReason === 'string') setStopReason(p.stopReason);
+          if (p.generatedArch !== undefined) setGeneratedArch(p.generatedArch as ArchitectureGraphData | null);
+          if (typeof p.juryEnabled === 'boolean') setJuryEnabled(p.juryEnabled);
+          if (p.jury !== undefined) setJury(p.jury as JuryState | null);
+          if (p.diagramChanges !== undefined) setDiagramChanges(p.diagramChanges as DiagramChanges | null);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) architectHydratedRef.current = true;
+      });
+    return () => { cancelled = true; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authUser]);
+
+  // Persist Architect session snapshot to SQLite (debounced)
+  useEffect(() => {
+    if (!authUser || !architectHydratedRef.current) return;
+    const hasContent = Boolean(generatedArch || srsText.trim() || prompt.trim() || asrSummary);
+    if (!hasContent) return;
+    const timer = setTimeout(() => {
+      const payload: ArchitectMemoryPayload = {
+        studioMode,
+        prompt,
+        srsText,
+        uploadedSrsName,
+        linkedTargetCodebase,
+        asrSummary,
+        currentQuestion,
+        shouldStop,
+        readyToGenerate,
+        stopReason,
+        generatedArch,
+        juryEnabled,
+        jury,
+        diagramChanges,
+      };
+      const title = generatedArch?.project_name || uploadedSrsName || 'Architect session';
+      void saveStudioSnapshot(API_BASE, 'architect', payload, 'latest', title);
+    }, 1200);
+    return () => clearTimeout(timer);
+  }, [
+    authUser,
+    studioMode,
+    prompt,
+    srsText,
+    uploadedSrsName,
+    linkedTargetCodebase,
+    asrSummary,
+    currentQuestion,
+    shouldStop,
+    readyToGenerate,
+    stopReason,
+    generatedArch,
+    juryEnabled,
+    jury,
+    diagramChanges,
+  ]);
 
   // Automatically restore API keys from browser localStorage to the backend if the backend lost them (e.g. after container restart)
   useEffect(() => {

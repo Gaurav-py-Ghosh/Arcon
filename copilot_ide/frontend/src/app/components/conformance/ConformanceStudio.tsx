@@ -8,8 +8,10 @@ import { GpuControl } from './GpuControl';
 import { RulesetImport } from './RulesetImport';
 import { ResizeHandle, usePanelSize } from '../ui/ResizeHandle';
 import { errorDetail } from '@/lib/api';
+import { getStudioSnapshot, saveStudioSnapshot, type ConformanceMemoryPayload } from '@/lib/memory';
 import { replaceQuery } from '@/lib/deepLinks';
 import { useCommand } from '../workspace/commandsContext';
+import { useAuth } from '../../(studios)/AuthContext';
 import archonAuditSnapshot from './archonAuditSnapshot.json';
 import {
   ConformanceAuditResult,
@@ -138,6 +140,8 @@ const getMockAuditData = (blueprintId: string): ConformanceAuditResult => ({
 });
 
 export const ConformanceStudio: React.FC<ConformanceStudioProps> = ({ apiBase, initialPath, initialBlueprintId, introScope = 'viewport', initialView, initialFocus, syncUrl = false }) => {
+  const { user: authUser } = useAuth();
+  const conformanceHydratedRef = useRef(false);
   // Read open project from localStorage if initialPath is not provided
   const savedIdeProject = typeof window !== 'undefined' ? (localStorage.getItem('archon.ide.lastProject') || '') : '';
   const effectiveInitialPath = initialPath?.trim() || (savedIdeProject && savedIdeProject !== '/workspace' ? savedIdeProject : '');
@@ -275,6 +279,52 @@ export const ConformanceStudio: React.FC<ConformanceStudioProps> = ({ apiBase, i
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
   }, [apiBase]);
+
+  // Hydrate Conformance preferences from user SQLite memory when no explicit URL params were provided
+  useEffect(() => {
+    if (!authUser || conformanceHydratedRef.current) return;
+    let cancelled = false;
+    getStudioSnapshot<ConformanceMemoryPayload>(apiBase, 'conformance')
+      .then(({ latest }) => {
+        if (cancelled) return;
+        const p = latest?.payload;
+        if (p) {
+          if (!initialPath && p.targetPath) setTargetPath(p.targetPath);
+          if (!initialBlueprintId && p.selectedBlueprintId) setSelectedBlueprintId(p.selectedBlueprintId);
+          if (!initialView && p.mode) setMode(p.mode as LayoutMode);
+          if (typeof p.includeExternal === 'boolean') setIncludeExternal(p.includeExternal);
+          if (p.classifier) setClassifier(p.classifier as ClassifierId);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) conformanceHydratedRef.current = true;
+      });
+    return () => { cancelled = true; };
+  }, [apiBase, authUser, initialPath, initialBlueprintId, initialView]);
+
+  // Persist Conformance preferences & latest health score to SQLite (debounced)
+  useEffect(() => {
+    if (!authUser || !conformanceHydratedRef.current) return;
+    const timer = setTimeout(() => {
+      const payload: ConformanceMemoryPayload = {
+        targetPath,
+        selectedBlueprintId,
+        mode,
+        includeExternal,
+        classifier,
+        lastScore: auditData?.metrics?.healthScore,
+      };
+      void saveStudioSnapshot(
+        apiBase,
+        'conformance',
+        payload,
+        'latest',
+        targetPath ? targetPath.split('/').pop() || 'Conformance' : 'Archon',
+      );
+    }, 800);
+    return () => clearTimeout(timer);
+  }, [apiBase, authUser, targetPath, selectedBlueprintId, mode, includeExternal, classifier, auditData?.metrics?.healthScore]);
 
   // Fetch / Run Audit
   const runAudit = async (blueprintId?: string, customPath?: string, classifierId?: ClassifierId) => {
