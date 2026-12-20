@@ -11,6 +11,7 @@ import { usePaletteShortcut } from './CommandPalette';
 import { useCommand, useOpenCommandPalette } from '../components/workspace/commandsContext';
 import { useRunner } from '../components/workspace/useRunner';
 import { API_BASE } from '@/lib/api';
+import { EVAL_PREF_EVENT, EVAL_PREF_KEY, readEvalPref, writeEvalPref } from '@/lib/evalPref';
 
 const APP_VERSION = 'v1.0';
 
@@ -44,9 +45,34 @@ export function StudioHeader() {
   const shortcut = usePaletteShortcut();
   const runner = useRunner();
   const [evalParam, setEvalParam] = useState(false);
+  const [evalPref, setEvalPref] = useState(false);
   const [discordConnected, setDiscordConnected] = useState(false);
 
+  const toggleEvalPref = () => {
+    const next = !evalPref;
+    setEvalPref(next);
+    writeEvalPref(next);
+  };
+
   useCommand('settings.discord', { run: () => router.push('/discord') });
+  useCommand('settings.toggleEval', { run: toggleEvalPref });
+
+  useEffect(() => {
+    setEvalPref(readEvalPref());
+    const onEvalPref = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ enabled?: boolean }>).detail;
+      setEvalPref(typeof detail?.enabled === 'boolean' ? detail.enabled : readEvalPref());
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === EVAL_PREF_KEY) setEvalPref(readEvalPref());
+    };
+    window.addEventListener(EVAL_PREF_EVENT, onEvalPref);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(EVAL_PREF_EVENT, onEvalPref);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -73,6 +99,7 @@ export function StudioHeader() {
   }, []);
 
   const showEvalStudios =
+    evalPref ||
     evalParam ||
     pathname.startsWith('/ask') ||
     pathname.startsWith('/evaluation') ||
@@ -119,6 +146,25 @@ export function StudioHeader() {
         </div>
 
         <div className="flex items-center gap-3 flex-shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              const next = showEvalStudios ? false : true;
+              setEvalPref(next);
+              writeEvalPref(next);
+              if (!next && evalParam && typeof window !== 'undefined') {
+                setEvalParam(false);
+              }
+            }}
+            aria-pressed={showEvalStudios}
+            title={showEvalStudios ? 'Hide Evaluation & Ask tabs' : 'Show Evaluation & Ask tabs'}
+            className={`flex items-center gap-1.5 px-1.5 py-1 text-xs transition-colors cursor-pointer ${
+              showEvalStudios ? 'text-fg-strong font-medium' : 'text-fg-muted hover:text-fg'
+            }`}
+          >
+            <span className={`w-1.5 h-1.5 rounded-full ${showEvalStudios ? 'bg-accent-fg' : 'bg-fg-subtle'}`} />
+            <span className="hidden sm:inline">Eval</span>
+          </button>
           <Link
             href="/discord"
             aria-current={pathname === '/discord' || pathname.startsWith('/discord/') ? 'page' : undefined}

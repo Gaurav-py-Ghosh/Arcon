@@ -31,7 +31,7 @@ File-by-file navigation index for Archon on branch `main`. Update this file when
 
 ### `conformance/studio/` — Studio Service & Blueprint Pipeline
 - [conformance/studio/__init__.py](file:///home/zelvis/Projects/Archon/conformance/studio/__init__.py) — Studio package init.
-- [conformance/studio/api.py](file:///home/zelvis/Projects/Archon/conformance/studio/api.py) — Studio FastAPI router / endpoints used by orchestrator-service.
+- [conformance/studio/api.py](file:///home/zelvis/Projects/Archon/conformance/studio/api.py) — Studio FastAPI router / endpoints used by orchestrator-service (including `POST /arcgen-blueprints`).
 - [conformance/studio/service.py](file:///home/zelvis/Projects/Archon/conformance/studio/service.py) — Core scan/analyze/classify orchestration using `scan_project_ast()` and `compile_layer_matchers()`.
 - [conformance/studio/session.py](file:///home/zelvis/Projects/Archon/conformance/studio/session.py) — Session state & workspace persistence for interactive conformance sessions.
 - [conformance/studio/blueprints.py](file:///home/zelvis/Projects/Archon/conformance/studio/blueprints.py) — Built-in & fixture ruleset blueprint loader.
@@ -116,6 +116,7 @@ File-by-file navigation index for Archon on branch `main`. Update this file when
 - `page.tsx`, `ArchonHome.tsx` — Sanctuary Home (`/`) with interactive ASCII David canvas, minimal prompt bar, and slash routing (`/gen`, `/conf`, `/edit`, `/discord`).
 - `StudioHeader.tsx`, `SoundProvider.tsx`, `ServiceStatus.tsx`, `CommandPalette.tsx`, `ModelsContext.tsx`, `layout.tsx` — Shared top navigation shell (3 core studios + Discord status pill + subtle sound mute toggle via `src/lib/soundEngine.ts` + compact `Ctrl+K` palette + minimal service health dot; hidden on `/`).
 - `src/lib/slashCommands.ts` — Pure slash-command router (`resolveSlashInput`, `applySlashSideEffects`, `SLASH_HINTS`).
+- `src/lib/evalPref.ts` — Browser preference helper toggling Evaluation & Ask studio tabs (`readEvalPref`, `writeEvalPref`).
 - `ide/` — Code Editor studio (`page.tsx`, `Sidebar.tsx`, `EditorPane.tsx`, `AgentChat.tsx`, `IdeDialogs.tsx`, `TerminalPanel.tsx`, `ConformancePanel.tsx`, `useIdeStore.ts`).
 - `architect/` — Architecture design studio (`page.tsx`).
 - `conformance/` — Conformance audit & graph studio (`page.tsx`).

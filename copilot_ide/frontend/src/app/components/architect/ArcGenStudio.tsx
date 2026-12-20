@@ -18,7 +18,8 @@ import {
 import { ErrorState, Skeleton } from '../ui/StateViews';
 import { ArcGenLlmSettings } from './ArcGenLlmSettings';
 import { LlmSetupModal } from './LlmSetupModal';
-import { errorDetail, errorMessage } from '@/lib/api';
+import { API_BASE, errorDetail, errorMessage } from '@/lib/api';
+import { EVAL_PREF_EVENT, EVAL_PREF_KEY, readEvalPref } from '@/lib/evalPref';
 import { useCommand } from '../workspace/commandsContext';
 import { replaceQuery, type ArchitectView } from '@/lib/deepLinks';
 import { useSessionState } from '@/lib/sessionState';
@@ -207,9 +208,20 @@ export function ArcGenStudio({ apiBase, onOpenInIDE, onOpenInConformance, initia
   const [showEvalTabs, setShowEvalTabs] = useState(false);
 
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      setShowEvalTabs(window.location.search.includes('eval=1'));
-    }
+    if (typeof window === 'undefined') return;
+    const syncEval = () => {
+      setShowEvalTabs(window.location.search.includes('eval=1') || readEvalPref());
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === EVAL_PREF_KEY) syncEval();
+    };
+    syncEval();
+    window.addEventListener(EVAL_PREF_EVENT, syncEval);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(EVAL_PREF_EVENT, syncEval);
+      window.removeEventListener('storage', onStorage);
+    };
   }, []);
   // Presets load from the ArcGen service; null = still loading
   const [presetsState, setPresetsState] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -462,6 +474,29 @@ export function ArcGenStudio({ apiBase, onOpenInIDE, onOpenInConformance, initia
     }
   };
 
+  // Sync a generated ArcGen architecture to the Orchestrator so it appears in Conformance blueprints
+  const syncBlueprintToConformance = async (arch: ArchitectureGraphData): Promise<string | undefined> => {
+    try {
+      const res = await fetch(`${API_BASE}/api/conformance/arcgen-blueprints`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          project_name: arch.project_name,
+          architecture: arch,
+        }),
+      });
+      if (!res.ok) return undefined;
+      const data = await res.json();
+      try {
+        localStorage.setItem('archon.blueprints.updated', String(Date.now()));
+        window.dispatchEvent(new CustomEvent('archon:blueprints-updated'));
+      } catch {}
+      return typeof data?.id === 'string' && data.id ? data.id : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+
   // Follow a job's event stream from the start, rebuilding the derived state. Resolves on 'complete';
   // throws JobFailed on 'error', JobGone if the service forgot the job, anything else = connection lost.
   const followJob = async (job: ActiveJob, signal: AbortSignal) => {
@@ -492,7 +527,8 @@ export function ArcGenStudio({ apiBase, onOpenInIDE, onOpenInConformance, initia
         if (job.kind === 'plain') {
           if (event.type === 'stage') setStatusMsg(`Generating architecture: ${event.message}...`);
           if (event.type === 'complete') {
-            setGeneratedArch(event.result);
+            const syncedId = await syncBlueprintToConformance(event.result);
+            setGeneratedArch(syncedId ? { ...event.result, blueprint_id: syncedId } : event.result);
             setActiveOutputTab('diagram');
             setStatusMsg("Architecture graph generated & synced to Conformance blueprints!");
             try {
@@ -510,7 +546,8 @@ export function ArcGenStudio({ apiBase, onOpenInIDE, onOpenInConformance, initia
           // Show each version as soon as it exists, while the jury deliberates.
           setGeneratedArch(prev => ({ ...(prev ?? {}), ...event.record.graph }));
         } else if (event.type === 'complete') {
-          setGeneratedArch(event.result);
+          const syncedId = await syncBlueprintToConformance(event.result);
+          setGeneratedArch(syncedId ? { ...event.result, blueprint_id: syncedId } : event.result);
           // Final version: highlight what the last regeneration changed (nothing for a first-time pass)
           const versions = event.result?.jury?.iterations ?? [];
           setDiagramChanges(versions.length > 1 ? changesOf(versions[versions.length - 1]) : null);
@@ -634,25 +671,33 @@ export function ArcGenStudio({ apiBase, onOpenInIDE, onOpenInConformance, initia
   const handleSaveToWorkspace = async (): Promise<string | undefined> => {
     if (!generatedArch) return undefined;
     try {
-      const res = await fetch(`${effectiveApiBase}/api/arcgen/save-to-workspace`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          project_name: generatedArch.project_name,
-          architecture: generatedArch,
-        }),
-      });
-      const data = await res.json();
-      if (data.success) {
-        if (data.blueprint_id) {
-          setGeneratedArch(prev => (prev ? { ...prev, blueprint_id: data.blueprint_id } : prev));
-        }
+      const [saveResult, syncedId] = await Promise.all([
+        fetch(`${effectiveApiBase}/api/arcgen/save-to-workspace`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            project_name: generatedArch.project_name,
+            architecture: generatedArch,
+          }),
+        })
+          .then(async res => (res.ok ? await res.json() : null))
+          .catch(() => null),
+        syncBlueprintToConformance(generatedArch),
+      ]);
+      const finalBpId = syncedId || saveResult?.blueprint_id;
+      if (finalBpId) {
+        setGeneratedArch(prev => (prev ? { ...prev, blueprint_id: finalBpId } : prev));
+      }
+      if (saveResult?.success || syncedId) {
         try {
           localStorage.setItem('archon.blueprints.updated', String(Date.now()));
           window.dispatchEvent(new CustomEvent('archon:blueprints-updated'));
         } catch {}
-        setStatusMsg(`Saved to workspace (${data.blueprint_id || 'blueprint synced'}): ${data.saved_files.filter(Boolean).join(", ")}`);
-        return data.blueprint_id as string | undefined;
+        const filesNote = saveResult?.saved_files
+          ? `: ${saveResult.saved_files.filter(Boolean).join(", ")}`
+          : ' (synced to Conformance)';
+        setStatusMsg(`Saved to workspace (${finalBpId || 'blueprint synced'})${filesNote}`);
+        return finalBpId as string | undefined;
       }
     } catch (err) {
       console.error(err);
@@ -684,7 +729,7 @@ export function ArcGenStudio({ apiBase, onOpenInIDE, onOpenInConformance, initia
     setBootstrappingIde(true);
     try {
       await handleSaveToWorkspace();
-      const res = await fetch(`${apiBase}/api/platform/init`, {
+      const res = await fetch(`${API_BASE}/api/platform/init`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

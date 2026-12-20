@@ -57,6 +57,7 @@ export const COMMANDS: CommandSpec[] = [
 
   { id: 'model.select', title: 'Select model…', group: 'Settings', keywords: ['llm', 'ollama', 'gpt', 'gemini'], args: [{ name: 'model', kind: 'choice', title: 'Model' }] },
   { id: 'settings.apiKeys', title: 'Configure API keys…', group: 'Settings', route: '/ide', keywords: ['openai', 'anthropic', 'gemini', 'cloud'] },
+  { id: 'settings.toggleEval', title: 'Toggle Evaluation & Ask tabs', group: 'Settings', keywords: ['eval', 'evaluation', 'benchmark', 'ask', 'tabs', 'show', 'hide'] },
   { id: 'settings.discord', title: 'Connect Discord bot & channel…', group: 'Settings', route: '/discord', keywords: ['invite', 'webhook', 'slash', 'channel', 'ci'] },
 ];
 

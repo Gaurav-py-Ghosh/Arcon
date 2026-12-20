@@ -9,6 +9,7 @@ export const SLASH_HINTS: SlashHint[] = [
   { cmd: '/gen', args: '[requirements]', label: 'Architect', desc: 'Synthesize architecture & ATAM tradeoffs' },
   { cmd: '/conf', args: '[path]', label: 'Conformance', desc: 'Audit dependency graph & self-heal drift' },
   { cmd: '/edit', args: '[file]', label: 'Editor', desc: 'Open code workspace & guarded agent' },
+  { cmd: '/eval', args: '', label: 'Evaluation', desc: 'Open benchmark & evaluation dashboard' },
   { cmd: '/discord', args: '', label: 'Discord', desc: 'Bot setup & slash command bridge' },
 ];
 

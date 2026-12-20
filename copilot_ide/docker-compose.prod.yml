@@ -67,6 +67,11 @@ services:
       - ../cli:/app/cli:ro
       - ../test_codebases:/archon_repo/test_codebases:ro
       - ${HOST_USERS_DIR:-/tmp}:/mnt/c/Users:ro
+    env_file:
+      - path: ../.env
+        required: false
+      - path: ./.env
+        required: false
     environment:
       - PORT=8000
       - HOST=0.0.0.0
@@ -80,6 +85,10 @@ services:
       - OMNIKEY_API_KEY=${OMNIKEY_API_KEY:-}
       - GROQ_API_KEY=${GROQ_API_KEY:-}
       - GROQ_API_KEY_2=${GROQ_API_KEY_2:-}
+      - LANGSMITH_API_KEY=${LANGSMITH_API_KEY:-}
+      - LANGSMITH_PROJECT=${LANGSMITH_PROJECT:-archon}
+      - LANGSMITH_TRACING_V2=${LANGSMITH_TRACING_V2:-}
+      - LANGSMITH_TRACING=${LANGSMITH_TRACING:-}
       - PYTHONUNBUFFERED=1
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -128,6 +137,8 @@ services:
       - ./services/arcgen_service/output:/workspace/services/arcgen_service/output
       - .:/workspace
     env_file:
+      - path: ../.env
+        required: false
       - path: .env
         required: false
     environment:
@@ -137,6 +148,10 @@ services:
       - OLLAMA_HOST=${OLLAMA_HOST:-http://host.docker.internal:11434}
       - OMNIKEY_API_KEY=${OMNIKEY_API_KEY:-}
       - GROQ_API_KEY=${GROQ_API_KEY:-}
+      - LANGSMITH_API_KEY=${LANGSMITH_API_KEY:-}
+      - LANGSMITH_PROJECT=${LANGSMITH_PROJECT:-archon}
+      - LANGSMITH_TRACING_V2=${LANGSMITH_TRACING_V2:-}
+      - LANGSMITH_TRACING=${LANGSMITH_TRACING:-}
       - ARCGEN_SETTINGS_PATH=/workspace/services/arcgen_service/output/llm_settings.json
     extra_hosts:
       - "host.docker.internal:host-gateway"

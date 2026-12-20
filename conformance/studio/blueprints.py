@@ -31,9 +31,34 @@ ARCGEN_DIR = Path(os.getenv("ARCHON_ARCHITECTURE_DIR") or (_workspace / "archite
 RULESETS_DIR = Path(os.getenv("ARCHON_RULESETS_DIR") or (_workspace / "rulesets"))
 
 
+def _arch_slug(project_name: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", (project_name or "").lower()).strip("_") or "generated_architecture"
+
+
+def _writable_arcgen_dir() -> Path:
+    """Directory where synced ArcGen architecture JSON files are written."""
+    env_dir = (os.getenv("ARCHON_ARCHITECTURE_DIR") or "").strip()
+    if env_dir:
+        return Path(env_dir).expanduser()
+    if "PYTEST_CURRENT_TEST" in os.environ:
+        return ARCGEN_DIR
+    ws_env = (os.getenv("WORKSPACE_ROOT") or "").strip()
+    if ws_env:
+        return Path(ws_env).expanduser() / "architecture"
+    try:
+        from services.orchestrator_service.app.services.workspace_paths import get_active_workspace_root
+
+        return Path(get_active_workspace_root()) / "architecture"
+    except Exception:
+        return ARCGEN_DIR
+
+
 def _arcgen_dirs() -> List[Path]:
     """Candidate directories where ArcGen writes `*architecture*.json` files across Docker & native runs."""
     raw: List[Path] = []
+    arch_env = (os.getenv("ARCHON_ARCHITECTURE_DIR") or "").strip()
+    if arch_env:
+        raw.append(Path(arch_env).expanduser())
     ws_env = (os.getenv("WORKSPACE_ROOT") or "").strip()
     if ws_env:
         raw.append(Path(ws_env).expanduser() / "architecture")
@@ -288,6 +313,37 @@ def get_blueprint_by_id(blueprint_id: str) -> Optional[Dict[str, Any]]:
 
 def _slug(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", name.lower())[:60].strip("_") or "ruleset"
+
+
+def save_arcgen_blueprint(architecture: Any, project_name: Optional[str] = None) -> Dict[str, Any]:
+    """Validates and stores an ArcGen architecture graph so Conformance discovers it. Raises RulesetError if invalid."""
+    if not is_arcgen_graph(architecture):
+        raise RulesetError(["Not an ArcGen architecture graph: expected 'nodes' and 'edges'."])
+    payload = dict(architecture)
+    if project_name and project_name.strip():
+        payload["project_name"] = project_name.strip()
+    try:
+        ruleset, _ = arcgen_rulesets(payload)
+    except Exception as exc:
+        raise RulesetError([str(exc)])
+    errors = validate_ruleset(ruleset)
+    if errors:
+        raise RulesetError(errors)
+    slug = _arch_slug(str(payload.get("project_name") or ruleset.get("project_name") or "GeneratedArchitecture"))
+    stem = f"{slug}_architecture"
+    target_dir = _writable_arcgen_dir()
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target = target_dir / f"{stem}.json"
+    with open(target, "w", encoding="utf-8") as f:
+        json.dump(payload, f, indent=2)
+    return {
+        "id": f"{ARCGEN_PREFIX}{stem}",
+        "name": f"ArcGen: {ruleset['project_name']}",
+        "source": "arcgen_synthesis",
+        "sourceFile": target.name,
+        "layers": [l["name"] for l in ruleset["layers"]],
+        "rules": len(ruleset["rules"]),
+    }
 
 
 def save_custom_ruleset(data: Any, name: Optional[str] = None) -> Dict[str, Any]:

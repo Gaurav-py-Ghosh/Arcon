@@ -116,10 +116,49 @@ UI_FQDN="archon-ui.$DEFAULT_DOMAIN"
 
 echo -e "Registered Environment Domain: ${GREEN}$DEFAULT_DOMAIN${NC}"
 
-# Read optional API keys from local .env if present
-GROQ_API_KEY="${GROQ_API_KEY:-}"
-if [[ -z "$GROQ_API_KEY" ]] && [[ -f "$REPO_ROOT/copilot_ide/.env" ]]; then
-    GROQ_API_KEY=$(grep -E '^GROQ_API_KEY=' "$REPO_ROOT/copilot_ide/.env" | cut -d '=' -f2- | tr -d '"' | tr -d "'" || true)
+# Read optional API keys & observability settings from environment or local .env files
+_read_env_var() {
+    local var_name="$1"
+    local val="${!var_name:-}"
+    if [[ -n "$val" ]]; then
+        printf '%s' "$val"
+        return 0
+    fi
+    for env_file in "$REPO_ROOT/.env" "$REPO_ROOT/copilot_ide/.env"; do
+        if [[ -f "$env_file" ]]; then
+            local line
+            line=$(grep -E "^${var_name}=" "$env_file" | tail -n 1 | cut -d '=' -f2- || true)
+            line="${line%$'\r'}"
+            line="${line#\"}"
+            line="${line%\"}"
+            line="${line#\'}"
+            line="${line%\'}"
+            if [[ -n "$line" ]]; then
+                printf '%s' "$line"
+                return 0
+            fi
+        fi
+    done
+    return 0
+}
+
+GROQ_API_KEY="$(_read_env_var GROQ_API_KEY)"
+OMNIKEY_API_KEY="$(_read_env_var OMNIKEY_API_KEY)"
+LANGSMITH_API_KEY="$(_read_env_var LANGSMITH_API_KEY)"
+LANGSMITH_PROJECT="$(_read_env_var LANGSMITH_PROJECT)"
+LANGSMITH_PROJECT="${LANGSMITH_PROJECT:-archon}"
+LANGSMITH_TRACING_V2="$(_read_env_var LANGSMITH_TRACING_V2)"
+if [[ -n "$LANGSMITH_API_KEY" && -z "$LANGSMITH_TRACING_V2" ]]; then
+    LANGSMITH_TRACING_V2="true"
+fi
+
+BACKEND_ENV_VARS=()
+[[ -n "$GROQ_API_KEY" ]] && BACKEND_ENV_VARS+=("GROQ_API_KEY=$GROQ_API_KEY")
+[[ -n "$OMNIKEY_API_KEY" ]] && BACKEND_ENV_VARS+=("OMNIKEY_API_KEY=$OMNIKEY_API_KEY")
+if [[ -n "$LANGSMITH_API_KEY" ]]; then
+    BACKEND_ENV_VARS+=("LANGSMITH_API_KEY=$LANGSMITH_API_KEY")
+    BACKEND_ENV_VARS+=("LANGSMITH_PROJECT=$LANGSMITH_PROJECT")
+    BACKEND_ENV_VARS+=("LANGSMITH_TRACING_V2=${LANGSMITH_TRACING_V2:-true}")
 fi
 
 # 7. Build and Push Images using Local Docker
@@ -160,7 +199,7 @@ az containerapp create \
     --memory 1.0Gi \
     --min-replicas 0 \
     --max-replicas 1 \
-    --env-vars "GROQ_API_KEY=$GROQ_API_KEY" \
+    ${BACKEND_ENV_VARS:+--env-vars "${BACKEND_ENV_VARS[@]}"} \
     --output none
 
 echo -e "  • Launching ArcGen Service (port 8004)..."
@@ -178,7 +217,7 @@ az containerapp create \
     --memory 1.0Gi \
     --min-replicas 0 \
     --max-replicas 1 \
-    --env-vars "GROQ_API_KEY=$GROQ_API_KEY" \
+    ${BACKEND_ENV_VARS:+--env-vars "${BACKEND_ENV_VARS[@]}"} \
     --output none
 
 echo -e "  • Launching Next.js Frontend (port 3000)..."

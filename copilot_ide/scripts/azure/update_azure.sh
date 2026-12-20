@@ -63,6 +63,66 @@ echo -e "${GREEN}• Registry:${NC}  $ACR_SERVER"
 echo -e "${GREEN}• Revision:${NC}  $TAG"
 echo ""
 
+_read_env_var() {
+    local var_name="$1"
+    local val="${!var_name:-}"
+    if [[ -n "$val" ]]; then
+        printf '%s' "$val"
+        return 0
+    fi
+    for env_file in "$REPO_ROOT/.env" "$REPO_ROOT/copilot_ide/.env"; do
+        if [[ -f "$env_file" ]]; then
+            local line
+            line=$(grep -E "^${var_name}=" "$env_file" | tail -n 1 | cut -d '=' -f2- || true)
+            line="${line%$'\r'}"
+            line="${line#\"}"
+            line="${line%\"}"
+            line="${line#\'}"
+            line="${line%\'}"
+            if [[ -n "$line" ]]; then
+                printf '%s' "$line"
+                return 0
+            fi
+        fi
+    done
+    return 0
+}
+
+sync_env_vars() {
+    local app="$1"
+    local omnikey_key ls_key ls_project ls_tracing
+    omnikey_key="$(_read_env_var OMNIKEY_API_KEY)"
+    ls_key="$(_read_env_var LANGSMITH_API_KEY)"
+    ls_project="$(_read_env_var LANGSMITH_PROJECT)"
+    ls_project="${ls_project:-archon}"
+    ls_tracing="$(_read_env_var LANGSMITH_TRACING_V2)"
+    if [[ -n "$ls_key" && -z "$ls_tracing" ]]; then
+        ls_tracing="true"
+    fi
+
+    local secrets=()
+    local env_pairs=()
+    if [[ -n "$omnikey_key" ]]; then
+        secrets+=("omnikey-api-key=$omnikey_key")
+        env_pairs+=("OMNIKEY_API_KEY=secretref:omnikey-api-key")
+    fi
+    if [[ -n "$ls_key" ]]; then
+        secrets+=("langsmith-api-key=$ls_key")
+        env_pairs+=("LANGSMITH_API_KEY=secretref:langsmith-api-key")
+        env_pairs+=("LANGSMITH_PROJECT=$ls_project")
+        env_pairs+=("LANGSMITH_TRACING_V2=${ls_tracing:-true}")
+    fi
+
+    if [[ ${#secrets[@]} -gt 0 ]]; then
+        echo -e "${CYAN}🔐 Syncing secrets on $app...${NC}"
+        az containerapp secret set --name "$app" --resource-group "$RG" --secrets "${secrets[@]}" --output none
+    fi
+    if [[ ${#env_pairs[@]} -gt 0 ]]; then
+        echo -e "${CYAN}⚙️  Syncing OmniKey / LangSmith env vars on $app...${NC}"
+        az containerapp update --name "$app" --resource-group "$RG" --set-env-vars "${env_pairs[@]}" --output none
+    fi
+}
+
 update_frontend() {
     echo -e "${CYAN}🔨 [1/3] Building Next.js Frontend (archon-ui)...${NC}"
     docker build -t "$ACR_SERVER/archon-ui:$TAG" -t "$ACR_SERVER/archon-ui:latest" \
@@ -90,6 +150,7 @@ update_arcgen() {
     
     echo -e "${CYAN}🔄 [3/3] Deploying to Azure Container Apps (archon-arcgen)...${NC}"
     az containerapp update --name "archon-arcgen" --resource-group "$RG" --image "$ACR_SERVER/archon-arcgen:$TAG"
+    sync_env_vars "archon-arcgen"
     echo -e "${GREEN}✅ archon-arcgen updated: https://$ARCGEN_FQDN${NC}\n"
 }
 
@@ -104,6 +165,7 @@ update_api() {
     
     echo -e "${CYAN}🔄 [3/3] Deploying to Azure Container Apps (archon-api)...${NC}"
     az containerapp update --name "archon-api" --resource-group "$RG" --image "$ACR_SERVER/archon-api:$TAG"
+    sync_env_vars "archon-api"
     echo -e "${GREEN}✅ archon-api updated: https://$API_FQDN${NC}\n"
 }
 

@@ -428,6 +428,7 @@ export function ArchonHome() {
           <Link href="/ide" className="py-1.5 px-1 hover:text-fg-strong transition-colors">Editor</Link>
           <Link href="/architect" className="py-1.5 px-1 hover:text-fg-strong transition-colors">Architect</Link>
           <Link href="/conformance" className="py-1.5 px-1 hover:text-fg-strong transition-colors">Conformance</Link>
+          <Link href="/evaluation" className="py-1.5 px-1 hover:text-fg-strong transition-colors">Evaluation</Link>
           <Link href="/discord" className="py-1.5 px-1 hover:text-fg-strong transition-colors">Discord</Link>
           <button
             type="button"

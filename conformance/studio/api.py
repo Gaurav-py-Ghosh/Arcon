@@ -21,6 +21,7 @@ from conformance.studio.blueprints import (
     RulesetError,
     delete_custom_ruleset,
     normalize_ruleset,
+    save_arcgen_blueprint,
     save_custom_ruleset,
     scan_blueprints,
 )
@@ -32,6 +33,11 @@ service = ConformanceService()
 class RulesetRequest(BaseModel):
     ruleset: Any = Field(..., description="A ruleset JSON object, or a saved ArcGen architecture to compile into one")
     name: Optional[str] = Field(None, description="Display name; defaults to the ruleset's project_name")
+
+
+class ArcGenBlueprintSyncRequest(BaseModel):
+    project_name: Optional[str] = Field(None, description="Display project name for the ArcGen architecture")
+    architecture: Dict[str, Any] = Field(..., description="ArcGen architecture graph payload (nodes, edges, style, project_name)")
 
 
 class AuditRequest(BaseModel):
@@ -136,6 +142,17 @@ def validate_imported_ruleset(req: RulesetRequest):
         return {"valid": False, "errors": e.errors}
     return {"valid": True, "errors": [], "name": ruleset["project_name"],
             "layers": [l["name"] for l in ruleset["layers"]], "rules": len(ruleset["rules"])}
+
+
+@router.post("/arcgen-blueprints")
+def sync_arcgen_blueprint(req: ArcGenBlueprintSyncRequest):
+    """Validates and stores an ArcGen architecture graph so it appears in Conformance blueprints."""
+    try:
+        return {"status": "success", **save_arcgen_blueprint(req.architecture, project_name=req.project_name)}
+    except RulesetError as e:
+        raise HTTPException(status_code=422, detail={"message": "The ruleset is not valid.", "errors": e.errors})
+    except OSError as e:
+        raise HTTPException(status_code=500, detail=f"Could not save the ArcGen blueprint: {e}")
 
 
 @router.post("/rulesets")

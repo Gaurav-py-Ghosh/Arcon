@@ -149,6 +149,27 @@ def test_validation_messages():
     assert bp.validate_ruleset(bp.RULESET_TEMPLATE) == []
 
 
+def test_save_arcgen_blueprint_and_discovery():
+    with dirs():
+        saved = bp.save_arcgen_blueprint(GRAPH)
+        assert saved["id"] == "arcgen_shop_architecture"
+        assert saved["source"] == "arcgen_synthesis"
+        assert (bp.ARCGEN_DIR / "shop_architecture.json").is_file()
+        blueprints, issues = bp.scan_blueprints()
+        assert issues == []
+        found = [b for b in blueprints if b["id"] == "arcgen_shop_architecture"]
+        assert len(found) == 1
+        assert found[0]["source"] == "arcgen_synthesis"
+        assert found[0]["name"] == "ArcGen: Shop"
+        fetched = bp.get_blueprint_by_id("arcgen_shop_architecture")
+        assert fetched is not None and fetched["id"] == "arcgen_shop_architecture"
+        try:
+            bp.save_arcgen_blueprint({"project_name": "Invalid", "hello": "world"})
+            raise AssertionError("non-ArcGen payload must be rejected")
+        except bp.RulesetError as e:
+            assert e.errors
+
+
 def test_import_save_list_delete():
     with dirs():
         saved = bp.save_custom_ruleset(bp.RULESET_TEMPLATE, name="Team Rules!")

@@ -475,7 +475,15 @@ async def generate_architecture(req: GenerateArchitectureRequest):
 
         # Execute Phase B: Pattern Matcher -> Pass 1 Nodes -> Pass 2 Edges -> Validation
         graph, tradeoff_table, val_report, _ = generate_architecture_from_srs(srs_document=srs, client=client)
-        return _architecture_payload(graph, tradeoff_table, val_report)
+        payload = _architecture_payload(graph, tradeoff_table, val_report)
+        if ("PYTEST_CURRENT_TEST" not in os.environ) or (WORKSPACE_ROOT != _INITIAL_WORKSPACE_ROOT):
+            try:
+                persisted = _persist_architecture_files(str(payload.get("project_name") or "GeneratedArchitecture"), payload)
+                payload["blueprint_id"] = persisted["blueprint_id"]
+                payload["saved_architecture_file"] = persisted["saved_architecture_file"]
+            except Exception as save_err:
+                logger.debug(f"Auto-persist architecture skipped: {save_err}")
+        return payload
     except HTTPException:
         raise
     except Exception as e:
